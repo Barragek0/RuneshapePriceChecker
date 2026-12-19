@@ -23,12 +23,18 @@ public sealed class DebugOverlayService(
     private Thread? _overlayThread;
     private BoundsOverlayForm? _overlayForm;
     private readonly object _overlaySync = new();
+    private OcrOptions? _lastOverlayOptions;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
             var options = _options.CurrentValue;
+            if (!ReferenceEquals(options, _lastOverlayOptions))
+            {
+                _lastOverlayOptions = options;
+                _frameDirty = true;
+            }
             try
             {
                 if (MetadataGate.TryEnter())
@@ -123,7 +129,7 @@ public sealed class DebugOverlayService(
         var frame = new Rectangle(region.X, region.Y, region.Width, region.Height);
         var scaleFactor = PricingOverlayRenderer.ComputeOverlayScale(windowResolutionProvider, _options.CurrentValue.OverlayScale);
         overlay.SetScanFractions(options.PanelLeftFraction);
-        overlay.SafeShowFrame(frame, true, scaleFactor: scaleFactor);
+        overlay.SafeShowFrame(frame, options.DebugOverlayElements, scaleFactor: scaleFactor);
     }
 
     private void EnsureOverlayThreadStarted()
@@ -383,6 +389,7 @@ public sealed class DebugOverlayService(
         private IReadOnlyList<Rectangle> _retryRegions = [];
         private IReadOnlyList<Rectangle> _rejectedRegions = [];
         private bool _showDebugOverlay;
+        private DebugOverlayElements _elements = new();
         private string? _statusLine;
         private Rectangle? _cropBounds;
         private Font _statusFont = new("Segoe UI", BaseFontSizePx, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -404,26 +411,28 @@ public sealed class DebugOverlayService(
             e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
             e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
 
-            var debugWidth = _showDebugOverlay ? _textPanelWidth + BgPadding : 0;
-            var debugGap = _showDebugOverlay ? _debugGap : 0;
+            var showText = _showDebugOverlay && (_elements.OcrText || _elements.TranslatedText);
+            var debugWidth = showText ? _textPanelWidth + BgPadding : 0;
+            var debugGap = showText ? _debugGap : 0;
             var boxWidth = Width - debugWidth - debugGap;
             var debugX = boxWidth + debugGap;
 
             if (!_showDebugOverlay)
                 return;
 
-            e.Graphics.DrawRectangle(BoxPen, 0, 1, boxWidth - 1, _frame.Height - 1);
+            if (_elements.CaptureFrame)
+                e.Graphics.DrawRectangle(BoxPen, 0, 1, boxWidth - 1, _frame.Height - 1);
 
             // Content-aware crop region (green dashed)
-            if (_cropBounds is { } crop && crop.Width > 0 && crop.Height > 0) e.Graphics.DrawRectangle(CropPen, crop.X, crop.Y, crop.Width - 1, crop.Height - 1);
+            if (_elements.CropBounds && _cropBounds is { } crop && crop.Width > 0 && crop.Height > 0) e.Graphics.DrawRectangle(CropPen, crop.X, crop.Y, crop.Width - 1, crop.Height - 1);
             // Per-line retry regions (purple dashed boxes)
-            foreach (var retry in _retryRegions)
+            foreach (var retry in _elements.DetectedRows ? _retryRegions : [])
             {
                 if (retry.Width > 0 && retry.Height > 0)
                     e.Graphics.DrawRectangle(RetryPen, retry.X, retry.Y, retry.Width - 1, retry.Height - 1);
             }
             // Rejected rune-icon rows (black dashed boxes)
-            foreach (var rejected in _rejectedRegions)
+            foreach (var rejected in _elements.RejectedRows ? _rejectedRegions : [])
             {
                 if (rejected.Width > 0 && rejected.Height > 0)
                     e.Graphics.DrawRectangle(RejectedPen, rejected.X, rejected.Y, rejected.Width - 1, rejected.Height - 1);
@@ -432,12 +441,13 @@ public sealed class DebugOverlayService(
             var scanLeft = (int)(boxWidth * _leftFraction);
             // Left vertical yellow dashed line — marks the text-column boundary
             // used for row detection. Full height so the cutoff is always visible.
-            e.Graphics.DrawLine(ScanPen, scanLeft, 0, scanLeft, _frame.Height);
+            if (_elements.TextBoundary)
+                e.Graphics.DrawLine(ScanPen, scanLeft, 0, scanLeft, _frame.Height);
 
             var lines = _debugLines;
             var rowY = _debugRowY;
 
-            if (_statusLine is { } status)
+            if (_elements.CaptureStatus && _statusLine is { } status)
             {
                 var displayText = _scaleFactor > 1.01f
                     ? $"{status}  |  Scale ×{_scaleFactor:F2}"
@@ -450,7 +460,7 @@ public sealed class DebugOverlayService(
                     TextFormatFlags.NoPadding);
             }
 
-            if (lines.Count > 0)
+            if ((_elements.OcrText || _elements.TranslatedText) && lines.Count > 0)
             {
                 for (var i = 0; i < lines.Count; i++)
                 {
@@ -475,12 +485,13 @@ public sealed class DebugOverlayService(
                     var y = rowTop + ((rowH - textSize.Height) / 2);
                     y = Math.Clamp(y, 0, Height - textSize.Height);
 
-                    TextRenderer.DrawText(e.Graphics, lines[i], _debugFont,
-                        new Point(x, y), Color.Red, Color.Black,
-                        TextFormatFlags.NoPadding | TextFormatFlags.NoClipping);
+                    if (_elements.OcrText)
+                        TextRenderer.DrawText(e.Graphics, lines[i], _debugFont,
+                            new Point(x, y), Color.Red, Color.Black,
+                            TextFormatFlags.NoPadding | TextFormatFlags.NoClipping);
 
                     // Translated text in purple beneath the OCR-detected line
-                    if (i < _debugTranslatedLines.Count)
+                    if (_elements.TranslatedText && i < _debugTranslatedLines.Count)
                     {
                         var translated = _debugTranslatedLines[i];
                         if (!string.IsNullOrWhiteSpace(translated) &&
@@ -546,24 +557,25 @@ public sealed class DebugOverlayService(
             _leftFraction = left;
         }
 
-        public void SafeShowFrame(Rectangle frame, bool showOverlay, int panelWidth = 400, float scaleFactor = 1f)
+        public void SafeShowFrame(Rectangle frame, DebugOverlayElements elements, int panelWidth = 400, float scaleFactor = 1f)
         {
             if (IsDisposed) return;
 
             if (InvokeRequired)
             {
                 IsHidden = false;
-                _ = BeginInvoke(new Action<Rectangle, bool, int, float>(SafeShowFrame), frame, showOverlay, panelWidth, scaleFactor);
+                _ = BeginInvoke(new Action<Rectangle, DebugOverlayElements, int, float>(SafeShowFrame), frame, elements, panelWidth, scaleFactor);
                 return;
             }
 
             IsHidden = false;
             ApplyScaleFactor(scaleFactor);
 
-            _showDebugOverlay = showOverlay;
+            _showDebugOverlay = true;
+            _elements = elements;
             _textPanelWidth = panelWidth;
-            var extraWidth = showOverlay ? _textPanelWidth + BgPadding + _debugGap : 0;
-            var statusHeight = _statusLine is not null ? (int)Math.Round(30 * scaleFactor) : 0;
+            var extraWidth = elements.OcrText || elements.TranslatedText ? _textPanelWidth + BgPadding + _debugGap : 0;
+            var statusHeight = elements.CaptureStatus && _statusLine is not null ? (int)Math.Round(30 * scaleFactor) : 0;
             var fullFrame = new Rectangle(
                 frame.X,
                 frame.Y,

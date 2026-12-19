@@ -412,6 +412,9 @@ public sealed partial class DashboardWindow : Window
         OrangeThresholdBox.Text = _vm.OrangeThreshold.ToString(CultureInfo.InvariantCulture);
         GreenThresholdBox.Text = _vm.GreenThreshold.ToString(CultureInfo.InvariantCulture);
         DebugOverlayCheck.IsChecked = _vm.DebugOverlay;
+        foreach (var checkbox in DebugOverlayElementsPanel.Children.OfType<CheckBox>())
+            if (checkbox.Tag is string key && _vm.DebugOverlayElements.TryGetValue(key, out var enabled))
+                checkbox.IsChecked = enabled;
         HideDebugOverlayCheck.IsChecked = _vm.HideDebugOverlayWhenInterfaceNotDetected;
         SaveDebugImagesCheck.IsChecked = _vm.SaveDebugImages;
 
@@ -452,6 +455,7 @@ public sealed partial class DashboardWindow : Window
         _loading = false;
         UpdateOcrBackendWarning();
         HideDebugOverlayCheck.Visibility = _vm.DebugOverlay ? Visibility.Visible : Visibility.Collapsed;
+        DebugOverlayElementsPanel.Visibility = _vm.DebugOverlay ? Visibility.Visible : Visibility.Collapsed;
         SaveDebugImagesCheck.Visibility = _vm.DebugOverlay ? Visibility.Visible : Visibility.Collapsed;
         UpdateBringToForegroundVisibility();
         ValidateThresholds();
@@ -468,6 +472,8 @@ public sealed partial class DashboardWindow : Window
         _ = decimal.TryParse(OrangeThresholdBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var orange); _vm.OrangeThreshold = orange;
         _ = decimal.TryParse(GreenThresholdBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var green); _vm.GreenThreshold = green;
         _vm.DebugOverlay = DebugOverlayCheck.IsChecked == true;
+        foreach (var checkbox in DebugOverlayElementsPanel.Children.OfType<CheckBox>())
+            if (checkbox.Tag is string key) _vm.DebugOverlayElements[key] = checkbox.IsChecked == true;
         _vm.HideDebugOverlayWhenInterfaceNotDetected = HideDebugOverlayCheck.IsChecked == true;
         _vm.SaveDebugImages = SaveDebugImagesCheck.IsChecked == true;
         // Language is auto-detected from game config - leave _vm.OcrLanguage as-is
@@ -2108,6 +2114,7 @@ public sealed partial class DashboardWindow : Window
     {
         if (_loading) return;
         var enabled = DebugOverlayCheck.IsChecked == true;
+        DebugOverlayElementsPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         HideDebugOverlayCheck.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         SaveDebugImagesCheck.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         QueueAutoSave();

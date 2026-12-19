@@ -1746,6 +1746,18 @@
                                                            ToolTip="Show a semi-transparent overlay marking the OCR capture region, detected item rows, and cursor position"/>
                                             </StackPanel>
                                         </CheckBox>
+                                        <StackPanel x:Name="DebugOverlayElementsPanel" Margin="20,4,0,0" Visibility="Collapsed">
+                                            <TextBlock Text="Overlay elements" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,2"/>
+                                            <CheckBox Tag="CaptureFrame" Content="Capture frame" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="CropBounds" Content="Crop bounds" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="DetectedRows" Content="Detected row boxes" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="RejectedRows" Content="Rejected row boxes" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="TextBoundary" Content="Text column boundary" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="CaptureStatus" Content="Capture status" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="OcrText" Content="Recognized text" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="TranslatedText" Content="Translated text" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="BannerOutline" Content="Banner outline" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                        </StackPanel>
                                         <CheckBox x:Name="HideDebugOverlayCheck"
                                                   Margin="20,4,0,0"
                                                   Content="Hide when league panel not detected"

@@ -96,7 +96,7 @@ public sealed class BannerService(
             var scaleFactor = PricingOverlayRenderer.ComputeOverlayScale(
                 windowResolutionProvider, _ocrOptions.CurrentValue.OverlayScale);
             box.SetScaleFactor(scaleFactor);
-            box.ShowOutline = _ocrOptions.CurrentValue.DebugOverlay;
+            box.ShowOutline = _ocrOptions.CurrentValue.DebugOverlay && _ocrOptions.CurrentValue.DebugOverlayElements.BannerOutline;
             box.SetMessage(message);
             box.SafeShow(boxX, boxY, region.Width, boxHeight);
         }

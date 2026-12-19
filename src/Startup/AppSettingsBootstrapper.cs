@@ -40,6 +40,17 @@ public static class AppSettingsBootstrapper
         "Language": "eng",
         "SaveDebugImages": false,
         "DebugOverlay": false,
+        "DebugOverlayElements": {
+            "CaptureFrame": true,
+            "CropBounds": true,
+            "DetectedRows": true,
+            "RejectedRows": true,
+            "TextBoundary": true,
+            "CaptureStatus": true,
+            "OcrText": true,
+            "TranslatedText": true,
+            "BannerOutline": true
+        },
         "HideDebugOverlayWhenInterfaceNotDetected": false,
         "OcrBackend": "windows",
         "CaptureMode": "printwindow",

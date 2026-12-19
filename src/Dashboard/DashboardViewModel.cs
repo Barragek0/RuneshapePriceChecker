@@ -29,6 +29,18 @@ public sealed class DashboardViewModel(string configPath)
     public bool TradeVolumeMatchColor { get; set; } = true;
     public bool TradeVolumeBanner { get; set; } = true;
     public bool DebugOverlay { get; set; }
+    public Dictionary<string, bool> DebugOverlayElements { get; } = new(StringComparer.Ordinal)
+    {
+        ["CaptureFrame"] = true,
+        ["CropBounds"] = true,
+        ["DetectedRows"] = true,
+        ["RejectedRows"] = true,
+        ["TextBoundary"] = true,
+        ["CaptureStatus"] = true,
+        ["OcrText"] = true,
+        ["TranslatedText"] = true,
+        ["BannerOutline"] = true
+    };
     public bool HideDebugOverlayWhenInterfaceNotDetected { get; set; }
     public bool SaveDebugImages { get; set; }
     public bool PricingOverlay { get; set; } = true;
@@ -133,6 +145,9 @@ public sealed class DashboardViewModel(string configPath)
             if (root["OCR"] is JsonNode ocr)
             {
                 DebugOverlay = ocr.Val("DebugOverlay", false);
+                if (ocr["DebugOverlayElements"] is JsonObject elements)
+                    foreach (var key in DebugOverlayElements.Keys.ToArray())
+                        DebugOverlayElements[key] = elements.Val(key, true);
                 HideDebugOverlayWhenInterfaceNotDetected = ocr.Val("HideDebugOverlayWhenInterfaceNotDetected", false);
                 SaveDebugImages = ocr.Val("SaveDebugImages", false);
 
@@ -247,6 +262,10 @@ public sealed class DashboardViewModel(string configPath)
             if (rootObj["OCR"] is JsonObject ocr)
             {
                 ocr["DebugOverlay"] = DebugOverlay;
+                if (ocr["DebugOverlayElements"] is not JsonObject elements)
+                    ocr["DebugOverlayElements"] = elements = new JsonObject();
+                foreach (var (key, value) in DebugOverlayElements)
+                    elements[key] = value;
                 ocr["HideDebugOverlayWhenInterfaceNotDetected"] = HideDebugOverlayWhenInterfaceNotDetected;
                 ocr["SaveDebugImages"] = SaveDebugImages;
 

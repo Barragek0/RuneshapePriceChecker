@@ -28,6 +28,7 @@ public sealed class OcrOptions
     public int DebugImageIntervalSeconds { get; set; } = 15;
     public string DebugImageDirectory { get; set; } = string.Empty;
     public bool DebugOverlay { get; set; }
+    public DebugOverlayElements DebugOverlayElements { get; set; } = new();
     public bool HideDebugOverlayWhenInterfaceNotDetected { get; set; }
     [Range(0, 2)]
     public int OcrEngineMode { get; set; } = 2;
@@ -56,4 +57,17 @@ public sealed class OcrOptions
     public int PanelBlackPixelMaxSum { get; set; } = 20;
     [Range(1, 10000)]
     public int PanelMinBlackPixels { get; set; } = 60;
+}
+
+public sealed class DebugOverlayElements
+{
+    public bool CaptureFrame { get; set; } = true;
+    public bool CropBounds { get; set; } = true;
+    public bool DetectedRows { get; set; } = true;
+    public bool RejectedRows { get; set; } = true;
+    public bool TextBoundary { get; set; } = true;
+    public bool CaptureStatus { get; set; } = true;
+    public bool OcrText { get; set; } = true;
+    public bool TranslatedText { get; set; } = true;
+    public bool BannerOutline { get; set; } = true;
 }

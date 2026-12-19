@@ -70,6 +70,34 @@ public class DashboardViewModelSettingsTests
     }
 
     [Fact]
+    public void DebugOverlayElements_RoundTrip_PreservesIndividualChoices()
+    {
+        RoundTrip(vm =>
+        {
+            foreach (var key in vm.DebugOverlayElements.Keys.ToArray())
+                vm.DebugOverlayElements[key] = key is "CropBounds" or "OcrText";
+        }, (before, after) =>
+        {
+            Assert.Equal(before.DebugOverlayElements.OrderBy(x => x.Key), after.DebugOverlayElements.OrderBy(x => x.Key));
+        });
+    }
+
+    [Fact]
+    public void DebugOverlayElements_OlderSettings_DefaultToVisible()
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, "{\"OCR\":{\"DebugOverlay\":true}}\n");
+            var vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            Assert.True(vm.DebugOverlay);
+            Assert.All(vm.DebugOverlayElements.Values, Assert.True);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void HideDebugOverlayWhenInterfaceNotDetected_RoundTrip_PreservesValue()
     {
         RoundTrip(vm => vm.HideDebugOverlayWhenInterfaceNotDetected = true,
