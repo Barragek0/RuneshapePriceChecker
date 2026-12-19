@@ -102,4 +102,41 @@ public class FileLogProviderTests : IDisposable
         Assert.True(new FileInfo(provider.CurrentLogPath).Length <= 4 * 1024 * 1024);
         Assert.True(new FileInfo(provider.PreviousLogPath).Length <= 4 * 1024 * 1024);
     }
+
+    [Fact]
+    public void Logger_RotationFailureDoesNotTruncateCurrentLog()
+    {
+        using var provider = new FileLogProvider();
+        var logger = provider.CreateLogger("RotationFailure");
+        File.WriteAllText(provider.CurrentLogPath, new string('a', 4 * 1024 * 1024));
+        File.WriteAllText(provider.PreviousLogPath, "previous");
+        using var locked = new FileStream(provider.PreviousLogPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        logger.LogInformation("new entry");
+
+        var current = File.ReadAllText(provider.CurrentLogPath);
+        Assert.StartsWith(new string('a', 32), current);
+        Assert.Contains("new entry", current);
+    }
+
+    [Fact]
+    public void BugReport_IncludesPreviousSegmentOfLatestLog()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"rpc-log-report-{Guid.NewGuid():N}");
+        var logs = Path.Combine(root, "logs");
+        var output = Path.Combine(root, "report");
+        Directory.CreateDirectory(logs);
+        Directory.CreateDirectory(output);
+        try
+        {
+            var log = Path.Combine(logs, "session-log.txt");
+            File.WriteAllText(log, "current");
+            File.WriteAllText(log + ".previous", "previous");
+
+            Assert.Equal(2, BugReportService.CopyLatestLogFiles(logs, output));
+            Assert.Equal("current", File.ReadAllText(Path.Combine(output, "session-log.txt")));
+            Assert.Equal("previous", File.ReadAllText(Path.Combine(output, "session-log.txt.previous")));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
 }

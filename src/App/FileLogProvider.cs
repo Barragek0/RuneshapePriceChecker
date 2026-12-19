@@ -45,9 +45,13 @@ public sealed class FileLogProvider : ILoggerProvider, IDisposable
             var length = File.Exists(LogPath) ? new FileInfo(LogPath).Length : 0;
             if (length + bytes.LongLength > MaxLogBytes)
             {
-                try { if (File.Exists(PreviousPath)) File.Delete(PreviousPath); } catch { }
-                try { if (File.Exists(LogPath)) File.Move(LogPath, PreviousPath); } catch { }
-                File.WriteAllText(LogPath, "--- log rotated after reaching 4 MiB ---\n", Encoding.UTF8);
+                try
+                {
+                    if (File.Exists(LogPath)) File.Move(LogPath, PreviousPath, overwrite: true);
+                    File.WriteAllText(LogPath, "--- log rotated after reaching 4 MiB ---\n", Encoding.UTF8);
+                }
+                catch (IOException) { /* Keep appending; retry rotation on the next write. */ }
+                catch (UnauthorizedAccessException) { /* Keep the current log if rotation is blocked. */ }
             }
 
             using var stream = new FileStream(LogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);

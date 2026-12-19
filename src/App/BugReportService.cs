@@ -198,17 +198,7 @@ internal sealed class BugReportService(
 
         if (!Directory.Exists(logsDir)) logsDir = Directory.CreateDirectory(logsDir).FullName;
 
-        // Search top-level logs/ only — never recurse into bug-reports/ subfolders.
-        // Log files are named {timestamp}-log.txt (FileLogProvider), so use -log.txt
-        // not .log.
-        var latestLog = Directory.GetFiles(logsDir, "*-log.txt", SearchOption.TopDirectoryOnly)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .Take(1)
-            .FirstOrDefault();
-        if (latestLog is not null)
-        {
-            try { File.Copy(latestLog, Path.Combine(outputDir, Path.GetFileName(latestLog))); count++; } catch { /* best effort */ }
-        }
+        count += CopyLatestLogFiles(logsDir, outputDir);
 
         // Most recent crash file
         var latestCrash = Directory.GetFiles(logsDir, "*-crash.txt", SearchOption.TopDirectoryOnly)
@@ -251,6 +241,20 @@ internal sealed class BugReportService(
         WriteSystemInfo(outputDir);
         count++;
 
+        return count;
+    }
+
+    internal static int CopyLatestLogFiles(string logsDir, string outputDir)
+    {
+        var latestLog = Directory.GetFiles(logsDir, "*-log.txt", SearchOption.TopDirectoryOnly)
+            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+        if (latestLog is null) return 0;
+        var count = 0;
+        foreach (var path in new[] { latestLog, latestLog + ".previous" })
+        {
+            if (!File.Exists(path)) continue;
+            try { File.Copy(path, Path.Combine(outputDir, Path.GetFileName(path))); count++; } catch { }
+        }
         return count;
     }
 
