@@ -488,10 +488,11 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
 
         _logState &= ~OcrLogState.WindowContextLogged;
 
-        var region = ResolveCaptureRegion();
+        var region = _windowResolutionProvider.PrimaryRegion ?? _windowResolutionProvider.ControllerRegion;
         if (region is null)
         {
             _metrics.InterfaceDetected = false;
+            _lastInterfaceDetected = false;
             return string.Empty;
         }
         ValidateRegion(region);
@@ -959,11 +960,13 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
         }
 
         using var primary = CaptureAnchor(region);
-        if (_windowResolutionProvider.ControllerRegion is not { } controller)
+        if (_windowResolutionProvider.ControllerRegion is not { } controller || controller == region)
         {
             _layouts = null;
             _layoutFrames = null;
-            return primary is not null && TryDetectPanelOpen(primary, options, region);
+            if (primary is not null) return TryDetectPanelOpen(primary, options, region);
+            _lastInterfaceDetected = false;
+            return false;
         }
 
         if (_layouts is null || _layoutFrames != (region, controller))
@@ -975,7 +978,7 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
         }
 
         using var secondary = CaptureAnchor(controller);
-        if (primary is null || secondary is null || !_layouts.Update(primary, secondary))
+        if (!_layouts.Update(primary, secondary))
         {
             _lastInterfaceDetected = false;
             _dashboard.SetStatus("Waiting for league panel", "amber");
@@ -1177,12 +1180,6 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
         {
             _logger.LogError(ex, "Failed to create OCR debug image directory {Path}: {Context}", SanitizePathForLog(directory), ErrorContext.FromException(ex));
         }
-    }
-
-    private OcrCaptureRegion ResolveCaptureRegion()
-    {
-        var region = _windowResolutionProvider.PrimaryRegion ?? throw new InvalidOperationException("No OCR capture region is available. Add/update the current resolution in OcrResolutionProfiles.");
-        return region;
     }
 
     private static void ValidateRegion(OcrCaptureRegion region)

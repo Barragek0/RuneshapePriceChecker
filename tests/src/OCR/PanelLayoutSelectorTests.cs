@@ -9,6 +9,51 @@ public sealed class PanelLayoutSelectorTests
 {
     private readonly PanelLayoutSelector _selector = new(new StaticOptionsMonitor<OcrOptions>(new()));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingCaptureDoesNotBlockOtherLayout(bool controller)
+    {
+        using var panel = Anchor(190, 100);
+        using var dark = Anchor(30, 0);
+        for (int i = 0; i < 3; i++)
+            _selector.Update(controller ? null : panel, controller ? panel : null);
+
+        Assert.True(_selector.Update(controller ? null : panel, controller ? panel : null));
+        Assert.Equal(controller, _selector.ControllerActive);
+        Assert.False(_selector.Update(controller ? dark : null, controller ? null : dark));
+        Assert.False(_selector.Update(null, null));
+    }
+
+    [Fact]
+    public void ResizePreservesControllerWhenKeyboardNoLongerFits()
+    {
+        var settings = new WindowOptions
+        {
+            InitialSetupComplete = true,
+            CustomOffsetX = 600, CustomOffsetY = 10, CustomWidth = 500, CustomHeight = 600,
+            ControllerFrame = new() { OffsetX = 20, OffsetY = 30, Width = 400, Height = 500 }
+        };
+        var service = new Poe2WindowResolutionService(new StaticOptionsMonitor<WindowOptions>(settings),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Poe2WindowResolutionService>.Instance);
+        using (service)
+        {
+            var client = new WindowCaptureContext(IntPtr.Zero, 10, 20, 1200, 800);
+            service.RefreshRegions(client);
+            Assert.NotNull(service.PrimaryRegion);
+            service.RefreshRegions(client with { ClientWidth = 800 });
+            Assert.Null(service.PrimaryRegion);
+            Assert.Equal(new OcrCaptureRegion(30, 50, 400, 500), service.ControllerRegion);
+            Assert.Equal(service.ControllerRegion, service.CurrentCaptureRegion);
+            Assert.True(service.ControllerActive);
+            service.RefreshRegions(client with { ClientWidth = 300 });
+            Assert.Null(service.CurrentCaptureRegion);
+            service.RefreshRegions(client);
+            Assert.NotNull(service.PrimaryRegion);
+            Assert.NotNull(service.ControllerRegion);
+        }
+    }
+
     private static Bitmap Anchor(int brightness, int blackPixels)
     {
         var bitmap = new Bitmap(100, 100);

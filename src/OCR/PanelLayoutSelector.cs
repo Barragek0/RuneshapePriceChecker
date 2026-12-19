@@ -12,10 +12,12 @@ internal sealed class PanelLayoutSelector(IOptionsMonitor<OcrOptions> options)
 
     public bool ControllerActive { get; private set; }
 
-    public bool Update(Bitmap primary, Bitmap controller)
+    public bool Update(Bitmap? primary, Bitmap? controller)
     {
-        var keyboardOpen = _primary.Update(primary, out var keyboard);
-        var controllerOpen = _controller.Update(controller, out var gamepad);
+        ListDetectorDiag? keyboard = null;
+        ListDetectorDiag? gamepad = null;
+        var keyboardOpen = primary is not null && _primary.Update(primary, out keyboard);
+        var controllerOpen = controller is not null && _controller.Update(controller, out gamepad);
 
         var wasVisible = _visible;
         _visible = keyboardOpen || controllerOpen;
@@ -28,7 +30,7 @@ internal sealed class PanelLayoutSelector(IOptionsMonitor<OcrOptions> options)
 
         // Overlapping frames can both see parchment. Require a sustained brightness
         // advantage before moving an already visible overlay.
-        var advantage = gamepad.AvgBrightness - keyboard.AvgBrightness;
+        var advantage = gamepad!.AvgBrightness - keyboard!.AvgBrightness;
         if (!wasVisible)
         {
             ControllerActive = advantage > 0;
