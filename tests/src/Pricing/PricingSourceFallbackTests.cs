@@ -23,7 +23,21 @@ public sealed class PricingSourceFallbackTests
 
         Assert.Equal(expectedPrice, snapshot.ExactPrices["CHAOS ORB"]);
         Assert.Equal(3, preferred == "poe2scout" ? handler.ScoutCurrencyAttempts : handler.NinjaCurrencyAttempts);
+        Assert.Equal(0, preferred == "poe2scout" ? handler.ScoutOtherCategoryAttempts : handler.NinjaOtherCategoryAttempts);
         Assert.False(snapshot.HasFetchFailures);
+    }
+
+    [Fact]
+    public async Task ScoutTimeouts_SwitchToNinjaAfterThreeAttempts()
+    {
+        using var handler = new SourceHandler { ScoutTimesOut = true };
+        using var services = CreateServices(handler, "poe2scout");
+
+        var snapshot = await services.GetRequiredService<PricingSourceRouter>().FetchPricesAsync("Standard", CancellationToken.None);
+
+        Assert.Equal(22m, snapshot.ExactPrices["CHAOS ORB"]);
+        Assert.Equal(3, handler.ScoutCurrencyAttempts);
+        Assert.Equal(0, handler.ScoutOtherCategoryAttempts);
     }
 
     [Fact]
@@ -74,9 +88,12 @@ public sealed class PricingSourceFallbackTests
     {
         internal bool ScoutFails { get; set; }
         internal bool NinjaFails { get; set; }
+        internal bool ScoutTimesOut { get; set; }
         internal int ScoutMalformedAttempts { get; set; }
         internal int ScoutCurrencyAttempts { get; private set; }
         internal int NinjaCurrencyAttempts { get; private set; }
+        internal int ScoutOtherCategoryAttempts { get; private set; }
+        internal int NinjaOtherCategoryAttempts { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -89,6 +106,8 @@ public sealed class PricingSourceFallbackTests
             if (isCurrency)
             {
                 if (scout) ScoutCurrencyAttempts++; else NinjaCurrencyAttempts++;
+                if (scout && ScoutTimesOut)
+                    throw new TaskCanceledException("Simulated HttpClient timeout");
                 if ((scout && ScoutFails) || (!scout && NinjaFails))
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
                 if (scout && ScoutCurrencyAttempts <= ScoutMalformedAttempts)
@@ -97,6 +116,7 @@ public sealed class PricingSourceFallbackTests
                     ? "{\"Items\":[{\"Text\":\"Chaos Orb\",\"CurrentPrice\":11}]}"
                     : "{\"lines\":[{\"name\":\"Chaos Orb\",\"chaosValue\":22}]}");
             }
+            if (scout) ScoutOtherCategoryAttempts++; else NinjaOtherCategoryAttempts++;
             return Respond(scout ? "{\"Items\":[]}" : "{\"lines\":[]}");
         }
 

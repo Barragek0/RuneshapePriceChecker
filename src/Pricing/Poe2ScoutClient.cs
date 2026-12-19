@@ -69,7 +69,6 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
         var itemQuantities = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         decimal divineValue = 0m, exaltValue = 0m;
         decimal currencyMinChaos = 0m, currencyMaxChaos = 0m;
-        var hasFetchFailures = false;
 
         var shortLeague = await ResolveShortLeagueAsync(league, cancellationToken).ConfigureAwait(false);
 
@@ -124,12 +123,12 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
                 catch (HttpRequestException ex)
                 {
                     logger.LogWarning("POE2Scout: HTTP {Status} fetching {Category} (league={League}), attempt {Attempt}/3", (int?)ex.StatusCode, cat, shortLeague, attempt + 1);
-                    if (attempt == 2) hasFetchFailures = true;
+                    if (attempt == 2) return FailedSnapshot();
                 }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "POE2Scout: failed to fetch or parse {Category}, attempt {Attempt}/3", cat, attempt + 1);
-                    if (attempt == 2) hasFetchFailures = true;
+                    if (attempt == 2) return FailedSnapshot();
                 }
             }
         }
@@ -179,17 +178,22 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
                 catch (HttpRequestException ex)
                 {
                     logger.LogWarning("POE2Scout: HTTP {Status} fetching Unique/{Category} (league={League}), attempt {Attempt}/3", (int?)ex.StatusCode, cat, shortLeague, attempt + 1);
-                    if (attempt == 2) hasFetchFailures = true;
+                    if (attempt == 2) return FailedSnapshot();
                 }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "POE2Scout: failed to parse Unique/{Category}, attempt {Attempt}/3", cat, attempt + 1);
-                    if (attempt == 2) hasFetchFailures = true;
+                    if (attempt == 2) return FailedSnapshot();
                 }
             }
         }
 
-        return new PricingSnapshot(exactPrices, uniqueCategoryRanges, divineValue, exaltValue, currencyMinChaos, currencyMaxChaos, uniqueItemBaseTypes, itemQuantities, hasFetchFailures);
+        return new PricingSnapshot(exactPrices, uniqueCategoryRanges, divineValue, exaltValue, currencyMinChaos, currencyMaxChaos, uniqueItemBaseTypes, itemQuantities);
+
+        PricingSnapshot FailedSnapshot()
+        {
+            return new(exactPrices, uniqueCategoryRanges, divineValue, exaltValue, currencyMinChaos, currencyMaxChaos, HasFetchFailures: true);
+        }
     }
 
     private static string NormalizeLeagueName(string fullName)
