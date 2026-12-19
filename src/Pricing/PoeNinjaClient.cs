@@ -36,8 +36,9 @@ public sealed class PoeNinjaClient(HttpClient httpClient, IOptionsMonitor<Pricin
         var uniqueCategoryRanges = new Dictionary<string, (decimal MinChaos, decimal MaxChaos)>(StringComparer.OrdinalIgnoreCase);
         decimal currencyMinChaos = 0m;
         decimal currencyMaxChaos = 0m;
+        var hasFetchFailures = false;
 
-        var encodedLeague = Uri.EscapeDataString(pricingOptions.League);
+        var encodedLeague = Uri.EscapeDataString(league);
 
         var baseUri = new Uri(PoeNinjaBaseUrl, UriKind.Absolute);
 
@@ -66,6 +67,7 @@ public sealed class PoeNinjaClient(HttpClient httpClient, IOptionsMonitor<Pricin
                     if (!document.RootElement.TryGetProperty("lines", out var lines) || lines.ValueKind != JsonValueKind.Array)
                     {
                         logger.LogWarning("Poe.ninja returned no 'lines' array for type {Type}.", type);
+                        if (attempt == 2) hasFetchFailures = true;
                         continue;
                     }
 
@@ -125,14 +127,16 @@ public sealed class PoeNinjaClient(HttpClient httpClient, IOptionsMonitor<Pricin
                     logger.LogInformation("Poe.ninja: fetched {Count} prices for type {Type}.", parsedCount, type);
                     break;
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (HttpRequestException ex)
                 {
                     logger.LogWarning("PoeNinja: HTTP {Status} fetching {Type} (league={League}), attempt {Attempt}/3", (int?)ex.StatusCode, type, pricingOptions.League, attempt + 1);
+                    if (attempt == 2) hasFetchFailures = true;
                 }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "PoeNinja: failed to parse {Type}, attempt {Attempt}/3", type, attempt + 1);
-                    break;
+                    if (attempt == 2) hasFetchFailures = true;
                 }
             }
         }
@@ -145,7 +149,7 @@ public sealed class PoeNinjaClient(HttpClient httpClient, IOptionsMonitor<Pricin
             ? exaltedValue
             : 0m;
 
-        return new PricingSnapshot(exactPrices, uniqueCategoryRanges, divineOrbChaosValue, exaltedOrbChaosValue, currencyMinChaos, currencyMaxChaos);
+        return new PricingSnapshot(exactPrices, uniqueCategoryRanges, divineOrbChaosValue, exaltedOrbChaosValue, currencyMinChaos, currencyMaxChaos, HasFetchFailures: hasFetchFailures);
     }
 
 

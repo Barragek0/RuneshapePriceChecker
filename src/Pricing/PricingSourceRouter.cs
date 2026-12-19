@@ -31,18 +31,40 @@ public sealed class PricingSourceRouter(
 
     public async Task<PricingSnapshot> FetchPricesAsync(string league, CancellationToken cancellationToken)
     {
-        logger?.LogDebug("FetchPricesAsync: league={League}, source={Source}", league, options.CurrentValue.PricingSource);
+        var preferredIsScout = string.Equals(options.CurrentValue.PricingSource, "poe2scout", StringComparison.OrdinalIgnoreCase);
+        var preferredName = preferredIsScout ? "poe2scout" : "poe.ninja";
+        var alternateName = preferredIsScout ? "poe.ninja" : "poe2scout";
+        var preferred = preferredIsScout ? (IPricingSource)serviceProvider.GetRequiredService<Poe2ScoutClient>() : serviceProvider.GetRequiredService<PoeNinjaClient>();
+        var alternate = preferredIsScout ? (IPricingSource)serviceProvider.GetRequiredService<PoeNinjaClient>() : serviceProvider.GetRequiredService<Poe2ScoutClient>();
+        logger?.LogDebug("FetchPricesAsync: league={League}, source={Source}", league, preferredName);
+
+        var result = await TryFetchAsync(preferred, preferredName, league, cancellationToken).ConfigureAwait(false);
+        if (result is not null) return result;
+
+        logger?.LogWarning("Pricing source {Source} failed; trying {Alternate} for league {League}.", preferredName, alternateName, league);
+        result = await TryFetchAsync(alternate, alternateName, league, cancellationToken).ConfigureAwait(false);
+        return result ?? throw new InvalidOperationException($"Both pricing sources failed for league '{league}'.");
+    }
+
+    private async Task<PricingSnapshot?> TryFetchAsync(IPricingSource source, string name, string league, CancellationToken cancellationToken)
+    {
         try
         {
-            var result = await Current.FetchPricesAsync(league, cancellationToken).ConfigureAwait(false);
-            logger?.LogDebug("FetchPricesAsync completed for {Source} (league={League})", options.CurrentValue.PricingSource, league);
+            var result = await source.FetchPricesAsync(league, cancellationToken).ConfigureAwait(false);
+            if (result.HasFetchFailures || (result.ExactPrices.Count == 0 && result.UniqueCategoryRanges.Count == 0))
+            {
+                logger?.LogWarning("Pricing source {Source} returned incomplete or empty data for league {League}.", name, league);
+                return null;
+            }
+            logger?.LogDebug("FetchPricesAsync completed for {Source} (league={League})", name, league);
             return result;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             logger?.LogError(ex, "FetchPricesAsync failed for {Source} (league={League}): {Context}",
-                options.CurrentValue.PricingSource, league, ErrorContext.FromException(ex));
-            throw;
+                name, league, ErrorContext.FromException(ex));
+            return null;
         }
     }
 }

@@ -15,4 +15,5 @@ public sealed record PricingSnapshot(
     decimal CurrencyMinChaos = 0m,
     decimal CurrencyMaxChaos = 0m,
     IReadOnlyDictionary<string, string>? UniqueItemBaseTypes = null,
-    IReadOnlyDictionary<string, int>? ItemQuantities = null);
+    IReadOnlyDictionary<string, int>? ItemQuantities = null,
+    bool HasFetchFailures = false);

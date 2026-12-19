@@ -54,6 +54,7 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
                 }
             }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { }
 
         _leagueShortName = NormalizeLeagueName(fullName);
@@ -68,58 +69,68 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
         var itemQuantities = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         decimal divineValue = 0m, exaltValue = 0m;
         decimal currencyMinChaos = 0m, currencyMaxChaos = 0m;
+        var hasFetchFailures = false;
 
         var shortLeague = await ResolveShortLeagueAsync(league, cancellationToken).ConfigureAwait(false);
 
         var categories = new[] { "currency", "expedition", "uncutgems", "runes", "verisium" };
         foreach (var cat in categories)
         {
-            try
+            for (var attempt = 0; attempt < 3; attempt++)
             {
-                var url = $"{BaseUrl}/Leagues/{shortLeague}/Currencies/ByCategory?Category={cat}&ReferenceCurrency=chaos&SmoothingDays={1}";
-                var items = await FetchAllPagesAsync(url, cancellationToken).ConfigureAwait(false);
-                foreach (var item in items)
+                if (attempt > 0)
+                    await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+                try
                 {
-                    var name = GetString(item, "Text");
-                    var chaos = GetDecimal(item, "CurrentPrice");
-                    if (string.IsNullOrWhiteSpace(name) || chaos <= 0) continue;
-
-                    exactPrices[name] = chaos;
-                    if (item.TryGetProperty("CurrentQuantity", out var qtyProp) && qtyProp.ValueKind == System.Text.Json.JsonValueKind.Number && qtyProp.TryGetInt32(out var qty) && qty >= 0)
-                        itemQuantities[name] = qty;
-
-                    if (string.Equals(cat, "currency", StringComparison.OrdinalIgnoreCase))
+                    var url = $"{BaseUrl}/Leagues/{shortLeague}/Currencies/ByCategory?Category={cat}&ReferenceCurrency=chaos&SmoothingDays={1}";
+                    var items = await FetchAllPagesAsync(url, cancellationToken).ConfigureAwait(false);
+                    foreach (var item in items)
                     {
-                        if (currencyMinChaos == 0m || chaos < currencyMinChaos) currencyMinChaos = chaos;
-                        if (chaos > currencyMaxChaos) currencyMaxChaos = chaos;
-                    }
+                        var name = GetString(item, "Text");
+                        var chaos = GetDecimal(item, "CurrentPrice");
+                        if (string.IsNullOrWhiteSpace(name) || chaos <= 0) continue;
 
-                    if (string.Equals(name, "Divine Orb", StringComparison.OrdinalIgnoreCase) && divineValue == 0)
-                        divineValue = chaos;
-                    if (string.Equals(name, "Exalted Orb", StringComparison.OrdinalIgnoreCase) && exaltValue == 0)
-                        exaltValue = chaos;
+                        exactPrices[name] = chaos;
+                        if (item.TryGetProperty("CurrentQuantity", out var qtyProp) && qtyProp.ValueKind == System.Text.Json.JsonValueKind.Number && qtyProp.TryGetInt32(out var qty) && qty >= 0)
+                            itemQuantities[name] = qty;
+
+                        if (string.Equals(cat, "currency", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (currencyMinChaos == 0m || chaos < currencyMinChaos) currencyMinChaos = chaos;
+                            if (chaos > currencyMaxChaos) currencyMaxChaos = chaos;
+                        }
+
+                        if (string.Equals(name, "Divine Orb", StringComparison.OrdinalIgnoreCase) && divineValue == 0)
+                            divineValue = chaos;
+                        if (string.Equals(name, "Exalted Orb", StringComparison.OrdinalIgnoreCase) && exaltValue == 0)
+                            exaltValue = chaos;
+                    }
+                    if (appOptions.CurrentValue.LogLevel <= LogLevel.Debug)
+                    {
+                        var sampleNames = items.Take(5).Select(i => GetString(i, "Text") ?? "?").ToList();
+                        var sampleValues = items.Take(5).Select(i => GetDecimal(i, "CurrentPrice")).ToList();
+                        var firstKeys = items.Count > 0
+                            ? string.Join(", ", items[0].EnumerateObject().Select(p => p.Name))
+                            : "-";
+                        logger.LogDebug("Fetched {Count} price rows from POE2Scout type {Category}. Sample: {Samples} Values: {Values} | Keys: {Keys}", items.Count, cat, string.Join(", ", sampleNames), string.Join(", ", sampleValues), firstKeys);
+                    }
+                    else
+                    {
+                        logger.LogInformation("Fetched {Count} price rows from POE2Scout type {Category}.", items.Count, cat);
+                    }
+                    break;
                 }
-                if (appOptions.CurrentValue.LogLevel <= LogLevel.Debug)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (HttpRequestException ex)
                 {
-                    var sampleNames = items.Take(5).Select(i => GetString(i, "Text") ?? "?").ToList();
-                    var sampleValues = items.Take(5).Select(i => GetDecimal(i, "CurrentPrice")).ToList();
-                    var firstKeys = items.Count > 0
-                        ? string.Join(", ", items[0].EnumerateObject().Select(p => p.Name))
-                        : "-";
-                    logger.LogDebug("Fetched {Count} price rows from POE2Scout type {Category}. Sample: {Samples} Values: {Values} | Keys: {Keys}", items.Count, cat, string.Join(", ", sampleNames), string.Join(", ", sampleValues), firstKeys);
+                    logger.LogWarning("POE2Scout: HTTP {Status} fetching {Category} (league={League}), attempt {Attempt}/3", (int?)ex.StatusCode, cat, shortLeague, attempt + 1);
+                    if (attempt == 2) hasFetchFailures = true;
                 }
-                else
+                catch (Exception ex)
                 {
-                    logger.LogInformation("Fetched {Count} price rows from POE2Scout type {Category}.", items.Count, cat);
+                    logger.LogWarning(ex, "POE2Scout: failed to fetch or parse {Category}, attempt {Attempt}/3", cat, attempt + 1);
+                    if (attempt == 2) hasFetchFailures = true;
                 }
-            }
-            catch (HttpRequestException ex)
-            {
-                logger.LogWarning("POE2Scout: HTTP {Status} fetching {Category} (league={League})", (int?)ex.StatusCode, cat, shortLeague);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "POE2Scout: failed to parse {Category}", cat);
             }
         }
 
@@ -130,7 +141,7 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 if (attempt > 0)
-                    await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(100, cancellationToken).ConfigureAwait(false);
                 try
                 {
                     var url = $"{BaseUrl}/Leagues/{shortLeague}/Uniques/ByCategory?Category={cat}&ReferenceCurrency=chaos&SmoothingDays={1}";
@@ -164,19 +175,21 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
                     }
                     break;
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (HttpRequestException ex)
                 {
                     logger.LogWarning("POE2Scout: HTTP {Status} fetching Unique/{Category} (league={League}), attempt {Attempt}/3", (int?)ex.StatusCode, cat, shortLeague, attempt + 1);
+                    if (attempt == 2) hasFetchFailures = true;
                 }
                 catch (Exception ex)
                 {
                     logger.LogWarning(ex, "POE2Scout: failed to parse Unique/{Category}, attempt {Attempt}/3", cat, attempt + 1);
-                    break;
+                    if (attempt == 2) hasFetchFailures = true;
                 }
             }
         }
 
-        return new PricingSnapshot(exactPrices, uniqueCategoryRanges, divineValue, exaltValue, currencyMinChaos, currencyMaxChaos, uniqueItemBaseTypes, itemQuantities);
+        return new PricingSnapshot(exactPrices, uniqueCategoryRanges, divineValue, exaltValue, currencyMinChaos, currencyMaxChaos, uniqueItemBaseTypes, itemQuantities, hasFetchFailures);
     }
 
     private static string NormalizeLeagueName(string fullName)

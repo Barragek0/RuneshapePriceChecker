@@ -1,0 +1,105 @@
+using System.Net;
+using System.Net.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using RuneshapePriceChecker.Configuration;
+using RuneshapePriceChecker.Pricing;
+using Xunit;
+
+namespace RuneshapePriceChecker.Tests.Pricing;
+
+public sealed class PricingSourceFallbackTests
+{
+    [Theory]
+    [InlineData("poe2scout", true, false, 22)]
+    [InlineData("poe.ninja", false, true, 11)]
+    public async Task FailedPreferredSource_UsesCompleteAlternate(string preferred, bool scoutFails, bool ninjaFails, decimal expectedPrice)
+    {
+        using var handler = new SourceHandler { ScoutFails = scoutFails, NinjaFails = ninjaFails };
+        using var services = CreateServices(handler, preferred);
+        var router = services.GetRequiredService<PricingSourceRouter>();
+
+        var snapshot = await router.FetchPricesAsync("Standard", CancellationToken.None);
+
+        Assert.Equal(expectedPrice, snapshot.ExactPrices["CHAOS ORB"]);
+        Assert.Equal(3, preferred == "poe2scout" ? handler.ScoutCurrencyAttempts : handler.NinjaCurrencyAttempts);
+        Assert.False(snapshot.HasFetchFailures);
+    }
+
+    [Fact]
+    public async Task TransientParseFailure_RetriesBeforeUsingFallback()
+    {
+        using var handler = new SourceHandler { ScoutMalformedAttempts = 2 };
+        using var services = CreateServices(handler, "poe2scout");
+
+        var snapshot = await services.GetRequiredService<PricingSourceRouter>().FetchPricesAsync("Standard", CancellationToken.None);
+
+        Assert.Equal(11m, snapshot.ExactPrices["Chaos Orb"]);
+        Assert.Equal(3, handler.ScoutCurrencyAttempts);
+        Assert.Equal(0, handler.NinjaCurrencyAttempts);
+    }
+
+    [Fact]
+    public async Task BothSourcesFail_PreservesExistingCache()
+    {
+        using var handler = new SourceHandler();
+        using var services = CreateServices(handler, "poe2scout");
+        var cache = services.GetRequiredService<InMemoryPricingCache>();
+        await cache.RefreshAsync(CancellationToken.None);
+        var previous = cache.TryGetPriceQuote("Chaos Orb");
+
+        handler.ScoutFails = true;
+        handler.NinjaFails = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cache.RefreshAsync(CancellationToken.None));
+
+        Assert.NotNull(previous);
+        Assert.Equal(previous, cache.TryGetPriceQuote("Chaos Orb"));
+    }
+
+    private static ServiceProvider CreateServices(SourceHandler handler, string preferred)
+    {
+        var pricingOptions = new StaticOptionsMonitor<PricingCacheOptions>(new PricingCacheOptions { PricingSource = preferred, League = "Standard" });
+        var appOptions = new StaticOptionsMonitor<AppOptions>(new AppOptions());
+        var services = new ServiceCollection();
+        services.AddSingleton(new Poe2ScoutClient(new HttpClient(handler, false), appOptions, NullLogger<Poe2ScoutClient>.Instance));
+        services.AddSingleton(new PoeNinjaClient(new HttpClient(handler, false), pricingOptions, NullLogger<PoeNinjaClient>.Instance));
+        services.AddSingleton(pricingOptions);
+        services.AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<PricingCacheOptions>>(pricingOptions);
+        services.AddSingleton<PricingSourceRouter>();
+        services.AddSingleton(provider => new InMemoryPricingCache(provider.GetRequiredService<PricingSourceRouter>(), pricingOptions, NullLogger<InMemoryPricingCache>.Instance));
+        return services.BuildServiceProvider();
+    }
+
+    private sealed class SourceHandler : HttpMessageHandler
+    {
+        internal bool ScoutFails { get; set; }
+        internal bool NinjaFails { get; set; }
+        internal int ScoutMalformedAttempts { get; set; }
+        internal int ScoutCurrencyAttempts { get; private set; }
+        internal int NinjaCurrencyAttempts { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var uri = request.RequestUri!;
+            var scout = uri.Host.Contains("poe2scout", StringComparison.OrdinalIgnoreCase);
+            var isCurrency = uri.Query.Contains(scout ? "Category=currency" : "type=Currency", StringComparison.OrdinalIgnoreCase);
+            if (uri.AbsolutePath.EndsWith("/Leagues", StringComparison.OrdinalIgnoreCase))
+                return Respond("{\"Items\":[{\"Value\":\"Standard\",\"ShortName\":\"standard\"}]}");
+            if (isCurrency)
+            {
+                if (scout) ScoutCurrencyAttempts++; else NinjaCurrencyAttempts++;
+                if ((scout && ScoutFails) || (!scout && NinjaFails))
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+                if (scout && ScoutCurrencyAttempts <= ScoutMalformedAttempts)
+                    return Respond("invalid JSON");
+                return Respond(scout
+                    ? "{\"Items\":[{\"Text\":\"Chaos Orb\",\"CurrentPrice\":11}]}"
+                    : "{\"lines\":[{\"name\":\"Chaos Orb\",\"chaosValue\":22}]}");
+            }
+            return Respond(scout ? "{\"Items\":[]}" : "{\"lines\":[]}");
+        }
+
+        private static Task<HttpResponseMessage> Respond(string body) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });
+    }
+}
