@@ -43,6 +43,7 @@ var sentryReporter = SentryCrashReporter.Start(new SentryCrashReporterOptions(
     SentryPaths.ContextPath));
 #pragma warning restore CA2000
 
+// Sentry Native reports fatal process crashes; these handlers only preserve local diagnostic context.
 AppDomain.CurrentDomain.UnhandledException += (sender, args) =>
 {
     var ex = args.ExceptionObject as Exception;

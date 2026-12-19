@@ -22,4 +22,28 @@ public sealed class SentryCrashReporterTests
         Assert.False(Directory.Exists(database));
     }
 
+    [Fact]
+    public void InitializationFailure_PreservesExistingCache()
+    {
+        var database = Path.Combine(SentryPaths.RootDirectory, $"database-failed-{Guid.NewGuid():N}");
+        var sentinel = Path.Combine(database, "pending-report");
+        Directory.CreateDirectory(database);
+        File.WriteAllText(sentinel, "pending");
+
+        try
+        {
+            using var reporter = SentryCrashReporter.Start(new SentryCrashReporterOptions(
+                true, "http://0123456789abcdef0123456789abcdef@127.0.0.1:1/1", "test", "test", database,
+                "crashpad_handler.exe",
+                string.Empty, string.Empty, string.Empty, string.Empty));
+
+            Assert.False(reporter.IsEnabled);
+            Assert.True(File.Exists(sentinel));
+        }
+        finally
+        {
+            try { Directory.Delete(database, recursive: true); } catch { }
+        }
+    }
+
 }

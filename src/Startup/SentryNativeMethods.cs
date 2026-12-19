@@ -145,13 +145,17 @@ internal sealed class SentryCrashReporter : IDisposable
             return new(false);
         }
 
+        var nativeOptions = IntPtr.Zero;
+        var nativeInitialized = false;
         try
         {
             Directory.CreateDirectory(options.DatabaseDirectory);
             var assembly = typeof(SentryCrashReporter).Assembly;
-            var (sentryPath, handlerPath) = ExtractRuntimeFiles(assembly, SentryPaths.RootDirectory);
+            var runtimeDirectory = Path.GetDirectoryName(options.HandlerPath)
+                ?? throw new InvalidOperationException("The Sentry handler path has no parent directory.");
+            var (sentryPath, handlerPath) = ExtractRuntimeFiles(assembly, runtimeDirectory);
             SentryNativeMethods.SetLibraryPath(sentryPath);
-            var nativeOptions = SentryNativeMethods.sentry_options_new();
+            nativeOptions = SentryNativeMethods.sentry_options_new();
             if (nativeOptions == IntPtr.Zero)
                 throw new InvalidOperationException("Sentry options could not be created.");
 
@@ -172,8 +176,11 @@ internal sealed class SentryCrashReporter : IDisposable
             SentryNativeMethods.sentry_options_set_enable_logs(nativeOptions, 0);
             SentryNativeMethods.sentry_options_set_enable_metrics(nativeOptions, 0);
 
-            if (SentryNativeMethods.sentry_init(nativeOptions) != 0)
+            var initResult = SentryNativeMethods.sentry_init(nativeOptions);
+            nativeOptions = IntPtr.Zero;
+            if (initResult != 0)
                 throw new InvalidOperationException("Sentry initialization failed.");
+            nativeInitialized = true;
 
             Attach(options.CurrentLogPath);
             Attach(options.PreviousLogPath);
@@ -183,8 +190,15 @@ internal sealed class SentryCrashReporter : IDisposable
         }
         catch (Exception ex)
         {
+            if (nativeOptions != IntPtr.Zero)
+            {
+                try { SentryNativeMethods.sentry_options_free(nativeOptions); } catch { }
+            }
+            if (nativeInitialized)
+            {
+                try { _ = SentryNativeMethods.sentry_close(); } catch { }
+            }
             CrashLogger.WriteCaught("Automatic crash reporting initialization failed", ex);
-            TryDeleteDirectory(options.DatabaseDirectory);
             return new(false);
         }
     }
@@ -192,14 +206,16 @@ internal sealed class SentryCrashReporter : IDisposable
     internal void SetTag(string key, string value)
     {
         if (!Initialized) return;
-        SetUtf8(key, value, SentryNativeMethods.sentry_set_tag);
+        try { SetUtf8(key, value, SentryNativeMethods.sentry_set_tag); }
+        catch (Exception ex) { CrashLogger.WriteCaught("Automatic crash reporting tag update failed", ex); }
     }
 
     public void Dispose()
     {
         if (!Initialized || _closed) return;
         _closed = true;
-        _ = SentryNativeMethods.sentry_close();
+        try { _ = SentryNativeMethods.sentry_close(); }
+        catch (Exception ex) { CrashLogger.WriteCaught("Automatic crash reporting shutdown failed", ex); }
     }
 
     private static void Attach(string path)

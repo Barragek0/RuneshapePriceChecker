@@ -8,30 +8,26 @@ Console.Error.WriteLine($"CrashSimulator: triggering '{crashType}'");
 Console.Error.WriteLine($"Base: {AppContext.BaseDirectory}");
 Console.Error.WriteLine($"Logs: {Path.Combine(AppContext.BaseDirectory, "logs")}");
 
-// Suppress Windows Error Reporting dialog so the process exits cleanly
-// on crash instead of showing a "has stopped working" dialog.
-// This is critical for automated testing — without it, WER hangs the process.
-try { _ = WerAddExcludedApplication(AppDomain.CurrentDomain.FriendlyName, false); }
-catch (EntryPointNotFoundException) { /* Windows version may not have this API */ }
-Environment.SetEnvironmentVariable("DOTNET_EnableCrashReport", "0");
-_ = SetErrorMode(0x0002 | 0x0020);
-
 CrashLogger.PrepareSession();
 AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
 {
     CrashLogger.WriteCrash("CrashSimulator unhandled exception", eventArgs.ExceptionObject as Exception);
 };
-var logPath = Path.Combine(SentryPaths.RootDirectory, "simulator-log.txt");
-var contextPath = Path.Combine(SentryPaths.RootDirectory, "simulator-context.json");
-Directory.CreateDirectory(SentryPaths.RootDirectory);
+var sentryRoot = Environment.GetEnvironmentVariable("SENTRY_TEST_ROOT") ?? SentryPaths.RootDirectory;
+var logPath = Path.Combine(sentryRoot, "simulator-log.txt");
+var contextPath = Path.Combine(sentryRoot, "simulator-context.json");
+var databasePath = Path.Combine(sentryRoot, "database");
+var handlerPath = Path.Combine(sentryRoot, "crashpad_handler.exe");
+Directory.CreateDirectory(sentryRoot);
 File.WriteAllText(logPath, "CrashSimulator diagnostic log\n");
 File.WriteAllText(contextPath, "{\"simulator\":true}\n");
 var dsn = Environment.GetEnvironmentVariable("SENTRY_TEST_DSN") ?? string.Empty;
 var reporter = SentryCrashReporter.Start(new SentryCrashReporterOptions(
     !string.IsNullOrWhiteSpace(dsn), dsn, "crash-simulator@1.0.0", "test",
-    SentryPaths.DatabaseDirectory,
-    SentryPaths.HandlerPath,
+    databasePath,
+    handlerPath,
     logPath, logPath + ".previous", CrashLogger.CurrentManagedCrashPath, contextPath));
+Console.Error.WriteLine($"Sentry enabled: {reporter.IsEnabled}");
 
 // Flush so all output up to the crash point is visible
 Console.Error.Flush();
@@ -56,6 +52,10 @@ switch (crashType)
     case "managed-unhandled":
         throw new InvalidOperationException("CrashSimulator managed unhandled exception");
 
+    case "fail-fast":
+        Environment.FailFast("CrashSimulator fail-fast exception");
+        break;
+
     case "handled":
         try { Marshal.ReadByte(IntPtr.Zero); }
         catch (AccessViolationException) { Console.Error.WriteLine("Handled access violation"); }
@@ -68,19 +68,13 @@ switch (crashType)
 
     default:
         Console.Error.WriteLine("Usage: CrashSimulator <crash-type>");
-        Console.Error.WriteLine("  crash-type: av-read | av-write | stack");
+        Console.Error.WriteLine("  crash-type: av-read | av-write | stack | managed-unhandled | fail-fast | handled | no-crash");
         return 1;
 }
 
 Console.Error.WriteLine("ERROR: No crash occurred (unexpected)");
 reporter.Dispose();
 return 1;
-
-[DllImport("wer.dll")]
-static extern int WerAddExcludedApplication(string exeName, bool allUsers);
-
-[DllImport("kernel32.dll")]
-static extern uint SetErrorMode(uint mode);
 
 [MethodImpl(MethodImplOptions.NoInlining)]
 static void Recurse(int depth)
