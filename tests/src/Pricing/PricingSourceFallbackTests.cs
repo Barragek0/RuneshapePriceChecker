@@ -70,6 +70,25 @@ public sealed class PricingSourceFallbackTests
         Assert.Equal(previous, cache.TryGetPriceQuote("Chaos Orb"));
     }
 
+    [Fact]
+    public async Task FailedLeagueChange_DoesNotExposePricesFromPreviousLeague()
+    {
+        using var handler = new SourceHandler();
+        using var services = CreateServices(handler, "poe2scout");
+        var cache = services.GetRequiredService<InMemoryPricingCache>();
+        var options = services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<PricingCacheOptions>>();
+        await cache.RefreshAsync(CancellationToken.None);
+        Assert.NotNull(cache.TryGetPriceQuote("Chaos Orb"));
+
+        options.CurrentValue.League = "Another League";
+        handler.ScoutFails = true;
+        handler.NinjaFails = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cache.RefreshAsync(CancellationToken.None));
+
+        Assert.False(cache.IsReady);
+        Assert.Null(cache.TryGetPriceQuote("Chaos Orb"));
+    }
+
     private static ServiceProvider CreateServices(SourceHandler handler, string preferred)
     {
         var pricingOptions = new StaticOptionsMonitor<PricingCacheOptions>(new PricingCacheOptions { PricingSource = preferred, League = "Standard" });

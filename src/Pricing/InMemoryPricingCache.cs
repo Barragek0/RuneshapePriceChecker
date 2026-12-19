@@ -24,6 +24,7 @@ public sealed class InMemoryPricingCache(
     private decimal _currencyMinChaos;
     private decimal _currencyMaxChaos;
     private volatile bool _ready;
+    private string? _loadedLeague;
 
     public bool IsReady => _ready;
 
@@ -49,6 +50,7 @@ public sealed class InMemoryPricingCache(
 
     public PriceQuote? TryGetPriceQuote(string itemName, int quantity)
     {
+        if (!_ready) return null;
         var clampedQuantity = Math.Max(1, quantity);
         var translatedName = translator?.ToEnglish(itemName) ?? itemName;
         var keys = BuildLookupCandidates(translatedName);
@@ -254,6 +256,8 @@ public sealed class InMemoryPricingCache(
     public async Task RefreshAsync(CancellationToken cancellationToken)
     {
         var league = pricingOptions.CurrentValue.League;
+        if (!string.Equals(_loadedLeague, league, StringComparison.OrdinalIgnoreCase))
+            _ready = false;
         var latest = await pricingSource.FetchPricesAsync(league, cancellationToken).ConfigureAwait(false);
 
         _exactPrices.Clear();
@@ -342,6 +346,7 @@ public sealed class InMemoryPricingCache(
         _exaltedOrbChaosValue = latest.ExaltedOrbChaosValue;
         _currencyMinChaos = latest.CurrencyMinChaos;
         _currencyMaxChaos = latest.CurrencyMaxChaos;
+        _loadedLeague = league;
         _ready = true;
     }
 
