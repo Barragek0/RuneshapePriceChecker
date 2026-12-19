@@ -50,7 +50,7 @@ public sealed class DashboardViewModel(string configPath)
 
     public Action<IProgress<int>>? OnUpdateTriggered { get; set; }
     public Action? OnSetupContinue { get; set; }
-    public Action? OnReRunSetup { get; set; }
+    public Action<bool?>? OnReRunSetup { get; set; }
 
     public void OnLogEntry(LogEntry entry)
     {

@@ -181,14 +181,17 @@ public sealed class DebugOverlayService(
         return !_setupComplete && !_windowOptions.CurrentValue.InitialSetupComplete;
     }
 
-    public void RunInitialSetup()
+    public void RunInitialSetup(bool? controller = null)
     {
         if (_setupInProgress) return;
         _setupInProgress = true;
         _setupComplete = false;
 
-        logger.LogInformation("RunInitialSetup: starting initial setup flow");
-        var region = windowResolutionProvider.CurrentCaptureRegion;
+        var editController = controller ?? windowResolutionProvider.ControllerActive;
+        logger.LogInformation("Starting frame setup for {Layout}", editController ? "controller" : "keyboard");
+        var region = editController
+            ? windowResolutionProvider.ControllerRegion ?? windowResolutionProvider.PrimaryRegion
+            : windowResolutionProvider.PrimaryRegion;
         Rectangle gameBounds;
 
         if (region is { } r)
@@ -221,7 +224,7 @@ public sealed class DebugOverlayService(
 
         var setupThread = new Thread(() =>
         {
-            RunSetupFlow(initialRect, gameBounds);
+            RunSetupFlow(initialRect, gameBounds, editController);
         })
         {
             IsBackground = true,
@@ -231,7 +234,7 @@ public sealed class DebugOverlayService(
         setupThread.Start();
     }
 
-    private void RunSetupFlow(Rectangle initialRect, Rectangle gameBounds)
+    private void RunSetupFlow(Rectangle initialRect, Rectangle gameBounds, bool editController)
     {
         logger.LogInformation("RunSetupFlow: entering setup loop");
         while (true)
@@ -250,7 +253,7 @@ public sealed class DebugOverlayService(
             using var overlayForm = new SetupOverlayForm(initialRect, gameBounds);
             var goBack = false;
 
-            overlayForm.SetupConfirmed += SaveCustomOffsets;
+            overlayForm.SetupConfirmed += rect => SaveCustomOffsets(rect, editController);
             overlayForm.GoBackClicked += () => goBack = true;
             overlayForm.Disposed += (_, _) =>
             {
@@ -266,7 +269,7 @@ public sealed class DebugOverlayService(
         }
     }
 
-    private void SaveCustomOffsets(Rectangle rect)
+    private void SaveCustomOffsets(Rectangle rect, bool editController)
     {
         try
         {
@@ -288,10 +291,21 @@ public sealed class DebugOverlayService(
             var relY = rect.Y - ctx.ClientY;
 
             var windowNode = root["Window"] as JsonObject ?? [];
-            windowNode["CustomOffsetX"] = relX;
-            windowNode["CustomOffsetY"] = relY;
-            windowNode["CustomWidth"] = rect.Width;
-            windowNode["CustomHeight"] = rect.Height;
+            if (editController)
+            {
+                windowNode["ControllerFrame"] = new JsonObject
+                {
+                    ["OffsetX"] = relX, ["OffsetY"] = relY,
+                    ["Width"] = rect.Width, ["Height"] = rect.Height
+                };
+            }
+            else
+            {
+                windowNode["CustomOffsetX"] = relX;
+                windowNode["CustomOffsetY"] = relY;
+                windowNode["CustomWidth"] = rect.Width;
+                windowNode["CustomHeight"] = rect.Height;
+            }
             windowNode["InitialSetupComplete"] = true;
             root["Window"] = windowNode;
 

@@ -8,6 +8,9 @@ namespace RuneshapePriceChecker.OCR;
 public interface IPoe2WindowResolutionProvider
 {
     OcrCaptureRegion? CurrentCaptureRegion { get; }
+    OcrCaptureRegion? PrimaryRegion => CurrentCaptureRegion;
+    OcrCaptureRegion? ControllerRegion => null;
+    bool ControllerActive { get => false; set { } }
 
     OcrResolutionProfile? CurrentResolutionProfile { get; }
 
@@ -42,7 +45,24 @@ public sealed class Poe2WindowResolutionService(
     private bool _uiBrightnessWarningShown;
     private string _lastCustomRegionKey = string.Empty;
 
-    public OcrCaptureRegion? CurrentCaptureRegion => _currentCaptureRegion;
+    private volatile bool _controllerActive;
+    private volatile OcrCaptureRegion? _controllerRegion;
+    public OcrCaptureRegion? PrimaryRegion => _currentCaptureRegion;
+    public OcrCaptureRegion? ControllerRegion => _controllerRegion;
+    public bool ControllerActive { get => _controllerActive; set => _controllerActive = value; }
+    public OcrCaptureRegion? CurrentCaptureRegion =>
+        ControllerActive ? ControllerRegion ?? PrimaryRegion : PrimaryRegion ?? ControllerRegion;
+
+    internal static OcrCaptureRegion? ResolveControllerFrame(ControllerFrameOptions? frame, WindowCaptureContext client)
+    {
+        if (frame is null || frame.OffsetX < 0 || frame.OffsetY < 0 ||
+            frame.Width <= 0 || frame.Height <= 0 ||
+            frame.OffsetX > client.ClientWidth - frame.Width ||
+            frame.OffsetY > client.ClientHeight - frame.Height)
+            return null;
+
+        return new(client.ClientX + frame.OffsetX, client.ClientY + frame.OffsetY, frame.Width, frame.Height);
+    }
 
     public OcrResolutionProfile? CurrentResolutionProfile => _currentResolutionProfile;
 
@@ -80,8 +100,7 @@ public sealed class Poe2WindowResolutionService(
         {
             _isPoe2WindowForeground = false;
             LogForegroundStateIfChanged(_isPoe2WindowForeground);
-            _currentWindowCaptureContext = null;
-            _currentResolutionProfile = null;
+            ClearWindow();
             return;
         }
 
@@ -108,16 +127,14 @@ public sealed class Poe2WindowResolutionService(
 
         if (!NativeMethods.GetClientRect(handle, out var rect))
         {
-            _currentWindowCaptureContext = null;
-            _currentResolutionProfile = null;
+            ClearWindow();
             return;
         }
 
         var topLeft = new NativeMethods.POINT { X = 0, Y = 0 };
         if (!NativeMethods.ClientToScreen(handle, ref topLeft))
         {
-            _currentWindowCaptureContext = null;
-            _currentResolutionProfile = null;
+            ClearWindow();
             return;
         }
 
@@ -125,17 +142,27 @@ public sealed class Poe2WindowResolutionService(
         var height = rect.Bottom - rect.Top;
         if (width <= 0 || height <= 0)
         {
-            _currentWindowCaptureContext = null;
-            _currentResolutionProfile = null;
+            ClearWindow();
             return;
         }
 
-        _currentWindowCaptureContext = new WindowCaptureContext(
-            handle,
-            topLeft.X,
-            topLeft.Y,
-            width,
-            height);
+        RefreshRegions(new WindowCaptureContext(handle, topLeft.X, topLeft.Y, width, height));
+    }
+
+    private void ClearWindow()
+    {
+        _currentWindowCaptureContext = null;
+        _currentResolutionProfile = null;
+        _currentCaptureRegion = null;
+        _controllerRegion = null;
+        ControllerActive = false;
+    }
+
+    internal void RefreshRegions(WindowCaptureContext client)
+    {
+        _currentWindowCaptureContext = client;
+        var width = client.ClientWidth;
+        var height = client.ClientHeight;
 
         var resolutionKey = $"{width}x{height}";
         var windowOpts = _windowOptions.CurrentValue;
@@ -158,14 +185,19 @@ public sealed class Poe2WindowResolutionService(
             profile = ResolveProfile(resolutionKey, width, height);
         }
 
+        var controller = ResolveControllerFrame(windowOpts.ControllerFrame, client);
+        _controllerRegion = controller;
+        if (controller is null) ControllerActive = false;
+
         if (profile is null)
         {
+            ControllerActive = controller is not null;
+            _currentCaptureRegion = null;
+            _currentResolutionProfile = null;
             if (!string.Equals(_currentResolutionKey, resolutionKey, StringComparison.OrdinalIgnoreCase))
             {
                 logger.LogWarning("Detected PoE2 client resolution {Resolution}, but no OCR profile could be determined.", resolutionKey);
                 _currentResolutionKey = resolutionKey;
-                _currentCaptureRegion = null;
-                _currentResolutionProfile = null;
             }
             return;
         }
@@ -173,23 +205,27 @@ public sealed class Poe2WindowResolutionService(
         OcrCaptureRegion? region;
         try
         {
-            region = OcrCaptureRegionResolver.Resolve(topLeft.X, topLeft.Y, width, height, profile);
+            region = OcrCaptureRegionResolver.Resolve(client.ClientX, client.ClientY, width, height, profile);
         }
         catch (InvalidOperationException ex)
         {
             if (!string.Equals(_currentResolutionKey, resolutionKey, StringComparison.OrdinalIgnoreCase) || _currentCaptureRegion is not null)
             {
                 logger.LogWarning(
-                    "OCR profile for resolution {Resolution} is invalid ({Reason}). OCR capture will remain disabled until the profile is fixed.",
+                    "OCR profile for resolution {Resolution} is invalid ({Reason}). The keyboard frame is disabled.",
                     resolutionKey,
                     ex.Message);
             }
 
+            ControllerActive = controller is not null;
             _currentResolutionKey = resolutionKey;
             _currentCaptureRegion = null;
             _currentResolutionProfile = null;
             return;
         }
+
+        _controllerRegion = controller == region ? null : controller;
+        if (_controllerRegion is null) ControllerActive = false;
 
         if (string.Equals(_currentResolutionKey, resolutionKey, StringComparison.OrdinalIgnoreCase) &&
             Equals(_currentCaptureRegion, region))
@@ -207,8 +243,8 @@ public sealed class Poe2WindowResolutionService(
             "Detected PoE2 client resolution {Resolution} ({MatchType}); window origin X={WindowX} Y={WindowY}; offsets X={OffsetX} Y={OffsetY}; OCR region X={X} Y={Y} W={W} H={H}.",
             resolutionKey,
             matchType,
-            topLeft.X,
-            topLeft.Y,
+            client.ClientX,
+            client.ClientY,
             profile.CaptureOffsetX,
             profile.CaptureOffsetY,
             region.X,

@@ -71,6 +71,7 @@ public sealed class LeaguePricingWorker(
 
     private const double MinIntervalMs = 50;  // Never scan faster than this
     private static readonly TimeSpan StaleRenderTimeout = TimeSpan.FromMilliseconds(180);
+    private OcrCaptureRegion? _lastRenderedRegion;
     private string _lastSnapshotHash = string.Empty;
     private double _lastOcrDurationMs;
     private bool _poe2WasRunning; // tracks whether PoE2 was ever seen running
@@ -228,7 +229,8 @@ public sealed class LeaguePricingWorker(
 
                 // Skip all overlay work when snapshot content unchanged (same items, same positions)
                 var snapshotHash = ComputeSnapshotHash(snapshot);
-                if (snapshotHash == _lastSnapshotHash)
+                var renderedRegion = windowResolution.CurrentCaptureRegion;
+                if (snapshotHash == _lastSnapshotHash && renderedRegion == _lastRenderedRegion)
                 {
                     // Still need to handle interface-not-detected hiding
                     if (ocrOptions.CurrentValue.HideDebugOverlayWhenInterfaceNotDetected && !snapshot.InterfaceDetected)
@@ -240,6 +242,7 @@ public sealed class LeaguePricingWorker(
                     snapshotHash[..Math.Min(8, snapshotHash.Length)],
                     snapshot.ItemNames.Count, snapshot.InterfaceDetected);
                 _lastSnapshotHash = snapshotHash;
+                _lastRenderedRegion = renderedRegion;
 
                 if (ocrOptions.CurrentValue.HideDebugOverlayWhenInterfaceNotDetected && !snapshot.InterfaceDetected)
                 {

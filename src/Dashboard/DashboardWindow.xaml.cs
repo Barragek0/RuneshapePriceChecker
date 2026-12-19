@@ -1019,7 +1019,7 @@ public sealed partial class DashboardWindow : Window
         _ = Dispatcher.Invoke(() => UpdateBadge.Visibility = Visibility.Collapsed);
     }
 
-    public void SetReRunSetupTrigger(Action trigger)
+    public void SetReRunSetupTrigger(Action<bool?> trigger)
     {
         _vm.OnReRunSetup = trigger;
     }
@@ -1123,7 +1123,15 @@ public sealed partial class DashboardWindow : Window
         e.Handled = true;
     }
 
-    private void ReRunSetup_Click(object sender, RoutedEventArgs e) { ToggleSettings(); _vm.OnReRunSetup?.Invoke(); }
+    private void ReRunSetup_Click(object sender, RoutedEventArgs e) => StartFrameSetup(null);
+    private void SetController_Click(object sender, RoutedEventArgs e) => StartFrameSetup(true);
+    private void SetKeyboard_Click(object sender, RoutedEventArgs e) => StartFrameSetup(false);
+
+    private void StartFrameSetup(bool? controller)
+    {
+        ToggleSettings();
+        _vm.OnReRunSetup?.Invoke(controller);
+    }
 
     private void ToolTip_Loaded(object sender, RoutedEventArgs e)
     {

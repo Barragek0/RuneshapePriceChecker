@@ -82,7 +82,7 @@ Additional test tools in `tests/`:
 
 ## Configuration
 
-All settings can be changed from the in-app Settings window (click the gear icon). They're stored in `config/appsettings.json` and reload automatically every 5 seconds.
+Most settings can be changed from the in-app Settings window (click the gear icon). They're stored in `config/appsettings.json` and reload automatically every 5 seconds.
 
 ```json
 {
@@ -210,6 +210,17 @@ All settings can be changed from the in-app Settings window (click the gear icon
 | `CustomOffsetY` | number or null | `null` | Override the auto-detected capture region Y offset |
 | `CustomWidth` | number or null | `null` | Override the auto-detected capture region width |
 | `CustomHeight` | number or null | `null` | Override the auto-detected capture region height |
+| `ControllerFrame` | object or null | `null` | Optional second capture region for automatic layout switching |
+
+#### Switching between mouse and controller
+
+Keep the mouse and keyboard frame in the four existing `Custom` fields. To enable automatic switching, add a second frame inside `Window` in `config/appsettings.json`. This example is for a 3440 × 1440 game window. Adjust the values for your own UI.
+
+```json
+"ControllerFrame": { "OffsetX": 438, "OffsetY": 209, "Width": 770, "Height": 981 }
+```
+
+Offsets are in pixels from the top left of the game client. The app checks both positions for the reward list and runs OCR on one frame. It keeps the last detected layout when the list closes. In Settings, choose **Set controller** or **Set keyboard** to adjust either frame directly, even when the list is hidden. **Re-run initial setup** adjusts the last detected layout. Remove `ControllerFrame` to return to a single frame.
 
 Set these to override the auto-detected capture region. `null` means auto-detect. Values are in pixels relative to the game window's top-left corner.
 

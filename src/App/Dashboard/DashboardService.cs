@@ -187,12 +187,12 @@ public sealed class DashboardService(DashboardLogSink sink, DebugMetricsCollecto
         _ = (Window?.Dispatcher.InvokeAsync(() => Window.SetUpdateProgress(percent)));
     }
 
-    public void SetReRunSetupTrigger(Action trigger)
+    public void SetReRunSetupTrigger(Action<bool?> trigger)
     {
-        _ = (Window?.Dispatcher.InvokeAsync(() => Window.SetReRunSetupTrigger(() =>
+        _ = (Window?.Dispatcher.InvokeAsync(() => Window.SetReRunSetupTrigger(controller =>
         {
-            ResetInitialSetupComplete();
-            trigger();
+            if (controller is null) ResetInitialSetupComplete();
+            trigger(controller);
         })));
     }
 
