@@ -315,6 +315,27 @@ OcrPipeline.SetLogger(host.Services.GetRequiredService<ILoggerFactory>().CreateL
 
 var debugOverlay = host.Services.GetRequiredService<DebugOverlayService>();
 dashboardService.SetReRunSetupTrigger(debugOverlay.RunInitialSetup);
+var backgroundServices = host.Services.GetServices<IHostedService>().OfType<BackgroundService>().ToArray();
+var ocrWorker = backgroundServices.OfType<LeaguePricingWorker>().Single();
+var windowProvider = host.Services.GetRequiredService<IPoe2WindowResolutionProvider>();
+metricsCollector.ConfigureActivity(() => backgroundServices.Select(service => new ServiceActivity(
+    service.GetType().Name switch
+    {
+        "LeaguePricingWorker" => "OCR and pricing",
+        "PricingCacheRefreshWorker" => "Price updates",
+        "Poe2WindowResolutionService" => "Game window detection",
+        "DebugOverlayService" => "Debug overlay service",
+        "SettingsController" => "Settings monitoring",
+        var name => name
+    }, HostedServiceActivity.GetState(service))).ToArray(), () =>
+{
+    var workerState = HostedServiceActivity.GetState(ocrWorker);
+    if (workerState != "Running") return workerState;
+    if (debugOverlay.IsSetupInProgress) return "Paused: setup";
+    if (!windowProvider.IsPoe2WindowForeground) return "Paused: game not in foreground";
+    if (windowProvider.CurrentCaptureRegion is null) return "Paused: no scan region";
+    return "Monitoring game";
+});
 
 var bugReportLogger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger<BugReportService>();
 var ocrOptions = host.Services.GetRequiredService<IOptionsMonitor<OcrOptions>>();

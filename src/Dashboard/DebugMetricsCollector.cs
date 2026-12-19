@@ -40,6 +40,15 @@ public sealed class DebugMetricsCollector
     private volatile int _cacheSize;
     private volatile int _anchorCheckPasses;
     private volatile int _anchorCheckFails;
+    private Func<IReadOnlyList<ServiceActivity>>? _backgroundServices;
+    private Func<string>? _ocrActivity;
+
+    public void ConfigureActivity(Func<IReadOnlyList<ServiceActivity>> services, Func<string> ocrActivity)
+    {
+        _backgroundServices = services;
+        _ocrActivity = ocrActivity;
+    }
+
 
     public bool IsPoe2Foreground { get => _isPoe2Foreground; set => _isPoe2Foreground = value; }
     public bool InterfaceDetected { get => _interfaceDetected; set => _interfaceDetected = value; }
@@ -298,6 +307,8 @@ public sealed class DebugMetricsCollector
                 AnchorCheckPasses = _anchorCheckPasses,
                 AnchorCheckFails = _anchorCheckFails,
                 DebugOverlayActive = DebugOverlayActive,
+                OcrActivity = _ocrActivity?.Invoke() ?? "Starting",
+                BackgroundServices = _backgroundServices?.Invoke() ?? [],
                 Uptime = DateTime.UtcNow - StartTimeUtc,
                 CpuPercent = Math.Round(_cpuPercent, 1),
                 ScanCpuPercent = Math.Round(_scanCpuPercent, 1),
@@ -311,6 +322,8 @@ public sealed class DebugMetricsCollector
 
 public sealed class DebugMetricsSnapshot
 {
+    public string OcrActivity { get; init; } = "Starting";
+    public IReadOnlyList<ServiceActivity> BackgroundServices { get; init; } = [];
     public double AverageScanDurationMs { get; init; }
     public double AverageUncachedDurationMs { get; init; }
     public double AverageCachedDurationMs { get; init; }
@@ -342,3 +355,5 @@ public sealed class DebugMetricsSnapshot
     public double DiskReadBytesPerSec { get; init; }
     public double DiskWriteBytesPerSec { get; init; }
 }
+
+public sealed record ServiceActivity(string Name, string State);

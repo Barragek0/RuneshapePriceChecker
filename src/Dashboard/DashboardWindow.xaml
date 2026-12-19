@@ -1807,6 +1807,26 @@
                                               Background="Transparent">
                                     <StackPanel>
 
+                                        <TextBlock Style="{StaticResource SectionHeader}" Text="Activity" Margin="0,4,0,6"/>
+                                        <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="12,8" Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <TextBlock Text="OCR" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
+                                                <TextBlock x:Name="DbgOcrActivity" Text="Starting" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                                <TextBlock Text="Background services" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
+                                                <ItemsControl x:Name="DbgServices">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid Margin="0,2,0,0">
+                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap"/>
+                                                                <TextBlock Grid.Column="1" Text="{Binding State}" Foreground="{StaticResource TextSecondary}" Margin="8,0,0,0"/>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+
                                         <!-- ═══ OCR ENGINE (Cached / Uncached) ═══ -->
                                         <TextBlock Style="{StaticResource SectionHeader}"
                                                    Text="OCR Engine"

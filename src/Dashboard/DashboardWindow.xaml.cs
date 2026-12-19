@@ -1458,6 +1458,9 @@ public sealed partial class DashboardWindow : Window
 
         var snap = _metrics.GetSnapshot();
 
+        DbgOcrActivity.Text = snap.OcrActivity;
+        DbgServices.ItemsSource = snap.BackgroundServices;
+
         DbgScansPerSec.Text = snap.ScansPerSecond > 0 ? $"{snap.ScansPerSecond:F1}" : "—";
         DbgUncachedAvg.Text = snap.AverageUncachedDurationMs > 0 ? $"{snap.AverageUncachedDurationMs:F1}ms" : "—";
         DbgCachedAvg.Text = snap.AverageCachedDurationMs > 0 ? $"{snap.AverageCachedDurationMs:F1}ms" : "—";
@@ -1666,6 +1669,12 @@ public sealed partial class DashboardWindow : Window
         _ = sb.AppendLine();
 
         var snap = _metrics.GetSnapshot();
+
+        _ = sb.AppendLine("── Activity ──");
+        _ = sb.AppendLine(CultureInfo.InvariantCulture, $"  OCR: {snap.OcrActivity}");
+        foreach (var service in snap.BackgroundServices)
+            _ = sb.AppendLine(CultureInfo.InvariantCulture, $"  {service.Name}: {service.State}");
+        _ = sb.AppendLine();
 
         _ = sb.AppendLine("── OCR Engine ──");
         _ = sb.AppendLine(CultureInfo.InvariantCulture, $"  Scans/s:        {snap.ScansPerSecond:F1}");
