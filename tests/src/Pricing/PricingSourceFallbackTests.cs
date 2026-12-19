@@ -25,6 +25,7 @@ public sealed class PricingSourceFallbackTests
         Assert.Equal(3, preferred == "poe2scout" ? handler.ScoutCurrencyAttempts : handler.NinjaCurrencyAttempts);
         Assert.Equal(0, preferred == "poe2scout" ? handler.ScoutOtherCategoryAttempts : handler.NinjaOtherCategoryAttempts);
         Assert.False(snapshot.HasFetchFailures);
+        Assert.Equal(preferred == "poe2scout" ? "poe.ninja" : "poe2scout", snapshot.Source);
     }
 
     [Fact]
@@ -38,6 +39,25 @@ public sealed class PricingSourceFallbackTests
         Assert.Equal(22m, snapshot.ExactPrices["CHAOS ORB"]);
         Assert.Equal(3, handler.ScoutCurrencyAttempts);
         Assert.Equal(0, handler.ScoutOtherCategoryAttempts);
+    }
+
+    [Fact]
+    public async Task CacheReportsActualSourceAndRevisionChangesWhenFallbackIsUsed()
+    {
+        using var handler = new SourceHandler();
+        using var services = CreateServices(handler, "poe2scout");
+        var cache = services.GetRequiredService<InMemoryPricingCache>();
+        await cache.RefreshAsync(CancellationToken.None);
+        var firstRevision = cache.Revision;
+        Assert.Equal("poe2scout", cache.ActivePricingSource);
+        Assert.Equal(11m, cache.TryGetPriceQuote("Chaos Orb")!.RepresentativeChaosValue);
+
+        handler.ScoutFails = true;
+        await cache.RefreshAsync(CancellationToken.None);
+
+        Assert.True(cache.Revision > firstRevision);
+        Assert.Equal("poe.ninja", cache.ActivePricingSource);
+        Assert.Equal(22m, cache.TryGetPriceQuote("Chaos Orb")!.RepresentativeChaosValue);
     }
 
     [Fact]
@@ -61,6 +81,8 @@ public sealed class PricingSourceFallbackTests
         var cache = services.GetRequiredService<InMemoryPricingCache>();
         await cache.RefreshAsync(CancellationToken.None);
         var previous = cache.TryGetPriceQuote("Chaos Orb");
+        var previousRevision = cache.Revision;
+        var previousSource = cache.ActivePricingSource;
 
         handler.ScoutFails = true;
         handler.NinjaFails = true;
@@ -68,6 +90,9 @@ public sealed class PricingSourceFallbackTests
 
         Assert.NotNull(previous);
         Assert.Equal(previous, cache.TryGetPriceQuote("Chaos Orb"));
+        Assert.True(cache.IsReady);
+        Assert.Equal(previousRevision, cache.Revision);
+        Assert.Equal(previousSource, cache.ActivePricingSource);
     }
 
     [Fact]
@@ -81,6 +106,9 @@ public sealed class PricingSourceFallbackTests
         Assert.NotNull(cache.TryGetPriceQuote("Chaos Orb"));
 
         options.CurrentValue.League = "Another League";
+        Assert.False(cache.IsReady);
+        Assert.Null(cache.ActivePricingSource);
+        Assert.Null(cache.TryGetPriceQuote("Chaos Orb"));
         handler.ScoutFails = true;
         handler.NinjaFails = true;
         await Assert.ThrowsAsync<InvalidOperationException>(() => cache.RefreshAsync(CancellationToken.None));

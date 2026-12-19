@@ -51,6 +51,8 @@ public sealed class PricingCacheRefreshWorker(
                 logger.LogDebug("Pricing cache refresh starting (source={Source}, league={League})...",
                     _options.CurrentValue.PricingSource, _options.CurrentValue.League);
                 await cache.RefreshAsync(stoppingToken).ConfigureAwait(false);
+                if (dashboard.Metrics is { } metrics)
+                    metrics.PricingSource = cache.ActivePricingSource ?? _options.CurrentValue.PricingSource;
                 // Use the actual game language (from PoE2 config)
                 var gameLang = Poe2ConfigFile.Language ?? ocrOptions.CurrentValue.Language;
                 cache.SetOcrLanguage(gameLang);

@@ -23,10 +23,17 @@ public sealed class PricingOverlayRenderer(
     private PriceOverlayForm? _overlayForm;
     private OcrCaptureRegion? _lastRenderedRegion;
     private string _lastContentHash = string.Empty;
+    private PricingCacheOptions? _lastPricingOptions;
+    private OcrOptions? _lastOcrOptions;
 
     // PriceOverlayForm.SetLogger is called after form creation in EnsureOverlayThreadStarted.
 
     public void Render(LeagueWindowSnapshot snapshot, IReadOnlyDictionary<string, PriceQuote?> pricesByItemName)
+    {
+        _ = TryRender(snapshot, pricesByItemName);
+    }
+
+    internal bool TryRender(LeagueWindowSnapshot snapshot, IReadOnlyDictionary<string, PriceQuote?> pricesByItemName)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(pricesByItemName);
@@ -34,14 +41,18 @@ public sealed class PricingOverlayRenderer(
         try
         {
             if (!_appOptions.CurrentValue.PricingOverlay || _appOptions.CurrentValue.AllOverlaysDisabled)
-                return;
+            {
+                _lastContentHash = string.Empty;
+                GetOverlayForm()?.SafeHide();
+                return true;
+            }
 
             EnsureOverlayThreadStarted();
             var overlay = GetOverlayForm();
             if (overlay is null)
             {
                 logger.LogDebug("PriceOverlay: form not available, skipping render");
-                return;
+                return false;
             }
 
             var captureRegion = windowResolutionProvider.CurrentCaptureRegion;
@@ -49,7 +60,7 @@ public sealed class PricingOverlayRenderer(
             {
                 _lastContentHash = string.Empty;
                 overlay.SafeHide();
-                return;
+                return true;
             }
 
             var itemCount = snapshot.ItemNames.Count;
@@ -58,19 +69,20 @@ public sealed class PricingOverlayRenderer(
                 logger.LogTrace("PriceOverlay: no items, hiding overlay");
                 _lastContentHash = string.Empty;
                 overlay.SafeHide();
-                return;
+                return true;
             }
 
             // Skip render when content unchanged (same items + same prices)
             var hash = BuildContentHash(snapshot, pricesByItemName);
-            if (hash == _lastContentHash && captureRegion == _lastRenderedRegion)
+            var currentPricingOptions = pricingOptions.CurrentValue;
+            var currentOcrOptions = _ocrOptions.CurrentValue;
+            if (hash == _lastContentHash && captureRegion == _lastRenderedRegion &&
+                ReferenceEquals(currentPricingOptions, _lastPricingOptions) && ReferenceEquals(currentOcrOptions, _lastOcrOptions))
             {
                 logger.LogTrace("PriceOverlay: content unchanged (hash={Hash}), skipping render", hash[..Math.Min(24, hash.Length)]);
-                return;
+                return true;
             }
             logger.LogDebug("PriceOverlay: content changed (new hash={Hash}, {Count} items)", hash[..Math.Min(24, hash.Length)], itemCount);
-            _lastContentHash = hash;
-            _lastRenderedRegion = captureRegion;
 
             List<Rectangle> rows;
             if (snapshot.RowYPositions is { Count: > 0 } positions && positions.Count == itemCount)
@@ -88,7 +100,7 @@ public sealed class PricingOverlayRenderer(
                     rows.Add(new Rectangle(0, i * rowH, captureRegion.Width, rowH));
             }
 
-            var pricing = pricingOptions.CurrentValue;
+            var pricing = currentPricingOptions;
             if (pricing.AutoPriceThresholds)
             {
                 // Calculate dynamic thresholds based on the display values of items in this scan.
@@ -132,18 +144,24 @@ public sealed class PricingOverlayRenderer(
             logger.LogTrace("PriceOverlay: built {EntryCount} entries from {ItemCount} items, rows={RowCount}", entries.Count, itemCount, rows.Count);
 
             // Scale font proportionally to window height (1080p = scale 1.0, 4k = scale 2.0)
-            var scaleFactor = ComputeOverlayScale(windowResolutionProvider, _ocrOptions.CurrentValue.OverlayScale);
+            var scaleFactor = ComputeOverlayScale(windowResolutionProvider, currentOcrOptions.OverlayScale);
             logger.LogTrace("PriceOverlay: SafeShow region={X},{Y} {W}x{H} scale={Scale}",
                 captureRegion.X, captureRegion.Y, captureRegion.Width, captureRegion.Height, scaleFactor);
             overlay.SafeShow(captureRegion, entries, scaleFactor);
+            _lastContentHash = hash;
+            _lastRenderedRegion = captureRegion;
+            _lastPricingOptions = currentPricingOptions;
+            _lastOcrOptions = currentOcrOptions;
+            return true;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to render price overlay: {Context} ({Count} items)", ErrorContext.FromException(ex), snapshot.ItemNames.Count);
+            return false;
         }
     }
 
-    private static string BuildContentHash(LeagueWindowSnapshot snapshot,
+    internal static string BuildContentHash(LeagueWindowSnapshot snapshot,
         IReadOnlyDictionary<string, PriceQuote?> pricesByItemName)
     {
         // Quick hash of items, prices, and row Y positions — avoid full structural comparison.
@@ -155,7 +173,7 @@ public sealed class PricingOverlayRenderer(
             _ = hash.Append(snapshot.ItemNames[i]);
             _ = hash.Append(i < positions?.Count ? positions[i] : i);
             if (pricesByItemName.TryGetValue(snapshot.ItemNames[i], out var quote) && quote is not null)
-                _ = hash.Append(quote.Label);
+                _ = hash.Append(quote.Label).Append('|').Append(quote.VolumeLevel).Append('|').Append(quote.IsRange).Append('|').Append(quote.RepresentativeChaosValue);
         }
         return hash.ToString();
     }

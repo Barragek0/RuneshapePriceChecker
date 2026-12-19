@@ -24,18 +24,26 @@ public sealed class InMemoryPricingCache(
     private decimal _currencyMinChaos;
     private decimal _currencyMaxChaos;
     private volatile bool _ready;
-    private string? _loadedLeague;
+    private volatile string? _loadedLeague;
+    private volatile string? _activePricingSource;
+    private long _revision;
+    private readonly object _cacheSync = new();
 
-    public bool IsReady => _ready;
+    public bool IsReady => _ready && string.Equals(_loadedLeague, pricingOptions.CurrentValue.League, StringComparison.OrdinalIgnoreCase);
+    public string? ActivePricingSource => IsReady ? _activePricingSource : null;
+    public long Revision => Interlocked.Read(ref _revision);
 
     public void SetOcrLanguage(string language)
     {
         ArgumentNullException.ThrowIfNull(language);
-
-        translator?.SetLanguage(language);
-        if (translator is not null && !translator.IsLoaded && !language.Equals("eng", StringComparison.OrdinalIgnoreCase))
+        if (translator is null) return;
+        lock (_cacheSync)
         {
-            translator.LoadAsync(language, CancellationToken.None).GetAwaiter().GetResult();
+            var changed = !string.Equals(translator.LoadedLanguage, language, StringComparison.OrdinalIgnoreCase) || !translator.IsLoaded;
+            translator.SetLanguage(language);
+            if (!translator.IsLoaded && !language.Equals("eng", StringComparison.OrdinalIgnoreCase))
+                translator.LoadAsync(language, CancellationToken.None).GetAwaiter().GetResult();
+            if (changed) _ = Interlocked.Increment(ref _revision);
         }
     }
     private static readonly Regex NonAlphaNumeric = new("[^\\p{L}\\p{N}]+", RegexOptions.Compiled);
@@ -50,7 +58,13 @@ public sealed class InMemoryPricingCache(
 
     public PriceQuote? TryGetPriceQuote(string itemName, int quantity)
     {
-        if (!_ready) return null;
+        ArgumentNullException.ThrowIfNull(itemName);
+        lock (_cacheSync) return TryGetPriceQuoteCore(itemName, quantity);
+    }
+
+    private PriceQuote? TryGetPriceQuoteCore(string itemName, int quantity)
+    {
+        if (!IsReady) return null;
         var clampedQuantity = Math.Max(1, quantity);
         var translatedName = translator?.ToEnglish(itemName) ?? itemName;
         var keys = BuildLookupCandidates(translatedName);
@@ -259,95 +273,83 @@ public sealed class InMemoryPricingCache(
         if (!string.Equals(_loadedLeague, league, StringComparison.OrdinalIgnoreCase))
             _ready = false;
         var latest = await pricingSource.FetchPricesAsync(league, cancellationToken).ConfigureAwait(false);
+        if (!string.Equals(league, pricingOptions.CurrentValue.League, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The league changed while prices were being fetched.");
 
-        _exactPrices.Clear();
-        _fallbackPrices.Clear();
-        _itemQuantities.Clear();
-        foreach (var pair in latest.ExactPrices)
+        lock (_cacheSync)
         {
-            var normalized = Normalize(pair.Key);
-            if (string.IsNullOrWhiteSpace(normalized))
-            {
-                continue;
-            }
-
-            _exactPrices[normalized] = pair.Value;
-
-            // Diagnostic: log UNCUT SKILL GEM price keys to verify level matching
-            if (normalized.StartsWith("UNCUT SKILL GEM", StringComparison.OrdinalIgnoreCase))
-            {
-                logger.LogTrace("PriceKey: raw='{Raw}' normalized='{Norm}' value={Val}", pair.Key, normalized, pair.Value);
-            }
-
-            if (latest.ItemQuantities is not null && latest.ItemQuantities.TryGetValue(pair.Key, out var qty))
-                _itemQuantities[normalized] = qty;
-
-            if (ItemNameParser.TryGetTierFallbackKey(normalized, out var fallbackKey))
-            {
-                if (_fallbackPrices.TryGetValue(fallbackKey, out var existing))
-                {
-                    _fallbackPrices[fallbackKey] = Math.Min(existing, pair.Value);
-                }
-                else
-                {
-                    _fallbackPrices[fallbackKey] = pair.Value;
-                }
-            }
-        }
-
-        var savedAggregateKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in _uniqueCategoryRanges.Keys)
-        {
-            if (key.StartsWith("UNIQUE ", StringComparison.OrdinalIgnoreCase))
-                _ = savedAggregateKeys.Add(key);
-        }
-        var savedAggregates = new Dictionary<string, (decimal, decimal)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in savedAggregateKeys)
-        {
-            if (_uniqueCategoryRanges.TryGetValue(key, out var range))
-                savedAggregates[key] = range;
-        }
-
-        _uniqueCategoryRanges.Clear();
-        _uniqueItemBaseTypes.Clear();
-        foreach (var pair in latest.UniqueCategoryRanges)
-        {
-            var normalized = Normalize(pair.Key);
-            if (string.IsNullOrWhiteSpace(normalized))
-            {
-                continue;
-            }
-
-            _uniqueCategoryRanges[normalized] = pair.Value;
-        }
-        if (latest.UniqueItemBaseTypes is not null)
-        {
-            foreach (var pair in latest.UniqueItemBaseTypes)
+            _exactPrices.Clear();
+            _fallbackPrices.Clear();
+            _itemQuantities.Clear();
+            foreach (var pair in latest.ExactPrices)
             {
                 var normalized = Normalize(pair.Key);
-                if (!string.IsNullOrWhiteSpace(normalized) && !string.IsNullOrWhiteSpace(pair.Value))
+                if (string.IsNullOrWhiteSpace(normalized))
                 {
-                    _uniqueItemBaseTypes[normalized] = pair.Value;
+                    continue;
+                }
+
+                _exactPrices[normalized] = pair.Value;
+
+                // Diagnostic: log UNCUT SKILL GEM price keys to verify level matching
+                if (normalized.StartsWith("UNCUT SKILL GEM", StringComparison.OrdinalIgnoreCase))
+                {
+                    logger.LogTrace("PriceKey: raw='{Raw}' normalized='{Norm}' value={Val}", pair.Key, normalized, pair.Value);
+                }
+
+                if (latest.ItemQuantities is not null && latest.ItemQuantities.TryGetValue(pair.Key, out var qty))
+                    _itemQuantities[normalized] = qty;
+
+                if (ItemNameParser.TryGetTierFallbackKey(normalized, out var fallbackKey))
+                {
+                    if (_fallbackPrices.TryGetValue(fallbackKey, out var existing))
+                    {
+                        _fallbackPrices[fallbackKey] = Math.Min(existing, pair.Value);
+                    }
+                    else
+                    {
+                        _fallbackPrices[fallbackKey] = pair.Value;
+                    }
                 }
             }
+
+            _uniqueCategoryRanges.Clear();
+            _uniqueItemBaseTypes.Clear();
+            foreach (var pair in latest.UniqueCategoryRanges)
+            {
+                var normalized = Normalize(pair.Key);
+                if (string.IsNullOrWhiteSpace(normalized))
+                {
+                    continue;
+                }
+
+                _uniqueCategoryRanges[normalized] = pair.Value;
+            }
+            if (latest.UniqueItemBaseTypes is not null)
+            {
+                foreach (var pair in latest.UniqueItemBaseTypes)
+                {
+                    var normalized = Normalize(pair.Key);
+                    if (!string.IsNullOrWhiteSpace(normalized) && !string.IsNullOrWhiteSpace(pair.Value))
+                    {
+                        _uniqueItemBaseTypes[normalized] = pair.Value;
+                    }
+                }
+            }
+
+            RebuildUniqueCategoryAggregates();
+
+            RebuildUncutGemRanges();
+
+            _divineOrbChaosValue = latest.DivineOrbChaosValue;
+            _exaltedOrbChaosValue = latest.ExaltedOrbChaosValue;
+            _currencyMinChaos = latest.CurrencyMinChaos;
+            _currencyMaxChaos = latest.CurrencyMaxChaos;
+            _loadedLeague = league;
+            _activePricingSource = latest.Source;
+            _ready = true;
+            _ = Interlocked.Increment(ref _revision);
         }
-
-        RebuildUniqueCategoryAggregates();
-
-        foreach (var pair in savedAggregates)
-        {
-            if (!_uniqueCategoryRanges.ContainsKey(pair.Key))
-                _uniqueCategoryRanges[pair.Key] = pair.Value;
-        }
-
-        RebuildUncutGemRanges();
-
-        _divineOrbChaosValue = latest.DivineOrbChaosValue;
-        _exaltedOrbChaosValue = latest.ExaltedOrbChaosValue;
-        _currencyMinChaos = latest.CurrencyMinChaos;
-        _currencyMaxChaos = latest.CurrencyMaxChaos;
-        _loadedLeague = league;
-        _ready = true;
     }
 
     private void RebuildUncutGemRanges()

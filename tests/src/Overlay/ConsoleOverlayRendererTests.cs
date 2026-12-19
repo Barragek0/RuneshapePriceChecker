@@ -14,6 +14,36 @@ public class ConsoleOverlayRendererTests
         Assert.True(typeof(IOverlayRenderer).IsAssignableFrom(type));
     }
 
+    [Fact]
+    public void ContentHash_ChangesWhenTradeVolumeChangesAtSamePrice()
+    {
+        var snapshot = new LeagueWindowSnapshot(["Chaos Orb"], DateTimeOffset.UtcNow, [10]);
+        var normal = new Dictionary<string, PriceQuote?> { ["Chaos Orb"] = new("1ex", 1m, false) };
+        var lowVolume = new Dictionary<string, PriceQuote?>
+        {
+            ["Chaos Orb"] = new("1ex", 1m, false) { VolumeLevel = VolumeLevel.VeryLow }
+        };
+
+        Assert.NotEqual(PricingOverlayRenderer.BuildContentHash(snapshot, normal),
+            PricingOverlayRenderer.BuildContentHash(snapshot, lowVolume));
+    }
+
+    [Fact]
+    public void ContentHash_ChangesForPriceRangeAndRepresentativeValueChanges()
+    {
+        var snapshot = new LeagueWindowSnapshot(["Chaos Orb"], DateTimeOffset.UtcNow, [10]);
+        var baseline = new Dictionary<string, PriceQuote?> { ["Chaos Orb"] = new("1ex", 1m, false) };
+        var changedLabel = new Dictionary<string, PriceQuote?> { ["Chaos Orb"] = new("2ex", 1m, false) };
+        var changedValue = new Dictionary<string, PriceQuote?> { ["Chaos Orb"] = new("1ex", 2m, false) };
+        var changedRange = new Dictionary<string, PriceQuote?> { ["Chaos Orb"] = new("1ex", 1m, true) };
+
+        var original = PricingOverlayRenderer.BuildContentHash(snapshot, baseline);
+        Assert.NotEqual(original, PricingOverlayRenderer.BuildContentHash(snapshot, changedLabel));
+        Assert.NotEqual(original, PricingOverlayRenderer.BuildContentHash(snapshot, changedValue));
+        Assert.NotEqual(original, PricingOverlayRenderer.BuildContentHash(snapshot, changedRange));
+        Assert.Equal(original, PricingOverlayRenderer.BuildContentHash(snapshot, baseline));
+    }
+
     public static TheoryData<int, float> ResolutionHeightData =>
         new()
         {

@@ -204,7 +204,7 @@ public sealed class Poe2ScoutClient(HttpClient httpClient, IOptionsMonitor<AppOp
 
     private async Task<List<JsonElement>> FetchJsonArrayAsync(string url, CancellationToken ct)
     {
-        var response = await httpClient.GetAsync(url, ct).ConfigureAwait(false);
+        using var response = await httpClient.GetAsync(url, ct).ConfigureAwait(false);
         _ = response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         using var doc = JsonDocument.Parse(json);

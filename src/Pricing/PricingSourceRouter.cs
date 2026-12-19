@@ -39,11 +39,12 @@ public sealed class PricingSourceRouter(
         logger?.LogDebug("FetchPricesAsync: league={League}, source={Source}", league, preferredName);
 
         var result = await TryFetchAsync(preferred, preferredName, league, cancellationToken).ConfigureAwait(false);
-        if (result is not null) return result;
+        if (result is not null) return result with { Source = preferredName };
 
         logger?.LogWarning("Pricing source {Source} failed; trying {Alternate} for league {League}.", preferredName, alternateName, league);
         result = await TryFetchAsync(alternate, alternateName, league, cancellationToken).ConfigureAwait(false);
-        return result ?? throw new InvalidOperationException($"Both pricing sources failed for league '{league}'.");
+        return result is not null ? result with { Source = alternateName }
+            : throw new InvalidOperationException($"Both pricing sources failed for league '{league}'.");
     }
 
     private async Task<PricingSnapshot?> TryFetchAsync(IPricingSource source, string name, string league, CancellationToken cancellationToken)

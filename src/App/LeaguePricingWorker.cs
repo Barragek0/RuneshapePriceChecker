@@ -73,6 +73,11 @@ public sealed class LeaguePricingWorker(
     private static readonly TimeSpan StaleRenderTimeout = TimeSpan.FromMilliseconds(180);
     private OcrCaptureRegion? _lastRenderedRegion;
     private string _lastSnapshotHash = string.Empty;
+    private long _lastPricingRevision = -1;
+    private bool _lastPricingReady;
+    private PricingCacheOptions? _lastRenderedPricingOptions;
+    private OcrOptions? _lastRenderedOcrOptions;
+    private AppOptions? _lastRenderedAppOptions;
     private double _lastOcrDurationMs;
     private bool _poe2WasRunning; // tracks whether PoE2 was ever seen running
 
@@ -230,7 +235,16 @@ public sealed class LeaguePricingWorker(
                 // Skip all overlay work when snapshot content unchanged (same items, same positions)
                 var snapshotHash = ComputeSnapshotHash(snapshot);
                 var renderedRegion = windowResolution.CurrentCaptureRegion;
-                if (snapshotHash == _lastSnapshotHash && renderedRegion == _lastRenderedRegion)
+                var pricingRevision = pricingCache.Revision;
+                var pricingReady = pricingCache.IsReady;
+                var currentPricingOptions = pricingOptions.CurrentValue;
+                var currentOcrOptions = ocrOptions.CurrentValue;
+                var currentAppOptions = appOptions.CurrentValue;
+                if (snapshotHash == _lastSnapshotHash && renderedRegion == _lastRenderedRegion &&
+                    pricingRevision == _lastPricingRevision && pricingReady == _lastPricingReady &&
+                    ReferenceEquals(currentPricingOptions, _lastRenderedPricingOptions) &&
+                    ReferenceEquals(currentOcrOptions, _lastRenderedOcrOptions) &&
+                    ReferenceEquals(currentAppOptions, _lastRenderedAppOptions))
                 {
                     // Still need to handle interface-not-detected hiding
                     if (ocrOptions.CurrentValue.HideDebugOverlayWhenInterfaceNotDetected && !snapshot.InterfaceDetected)
@@ -241,8 +255,6 @@ public sealed class LeaguePricingWorker(
                     _lastSnapshotHash.Length > 0 ? _lastSnapshotHash[..Math.Min(8, _lastSnapshotHash.Length)] : "(empty)",
                     snapshotHash[..Math.Min(8, snapshotHash.Length)],
                     snapshot.ItemNames.Count, snapshot.InterfaceDetected);
-                _lastSnapshotHash = snapshotHash;
-                _lastRenderedRegion = renderedRegion;
 
                 if (ocrOptions.CurrentValue.HideDebugOverlayWhenInterfaceNotDetected && !snapshot.InterfaceDetected)
                 {
@@ -286,7 +298,7 @@ public sealed class LeaguePricingWorker(
                     }
                 }
 
-                var unpricedBanner = BuildUnpriceableBanner(snapshot.ItemNames, pricingOptions.CurrentValue.PricingSource, translator);
+                var unpricedBanner = BuildUnpriceableBanner(snapshot.ItemNames, pricingCache.ActivePricingSource ?? currentPricingOptions.PricingSource, translator);
 
                 // Check for low-volume items to build volume warning banner
                 var volumeLines = new List<string>();
@@ -387,7 +399,15 @@ public sealed class LeaguePricingWorker(
                 if (dashboard.Metrics is { } m)
                     m.DebugOverlayActive = ocrOptions.CurrentValue.DebugOverlay;
                 logger.LogTrace("Worker: calling Render");
-                overlayRenderer.Render(snapshot, prices);
+                if (!overlayRenderer.TryRender(snapshot, prices))
+                    continue;
+                _lastSnapshotHash = snapshotHash;
+                _lastRenderedRegion = renderedRegion;
+                _lastPricingRevision = pricingRevision;
+                _lastPricingReady = pricingReady;
+                _lastRenderedPricingOptions = currentPricingOptions;
+                _lastRenderedOcrOptions = currentOcrOptions;
+                _lastRenderedAppOptions = currentAppOptions;
                 logger.LogTrace("Worker: Render complete");
             }
             catch (Exception ex)
