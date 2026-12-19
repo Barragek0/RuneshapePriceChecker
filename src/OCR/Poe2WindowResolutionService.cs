@@ -8,6 +8,9 @@ namespace RuneshapePriceChecker.OCR;
 public interface IPoe2WindowResolutionProvider
 {
     OcrCaptureRegion? CurrentCaptureRegion { get; }
+    OcrCaptureRegion? PrimaryRegion => CurrentCaptureRegion;
+    OcrCaptureRegion? ControllerRegion => null;
+    bool ControllerActive { get => false; set { } }
 
     OcrResolutionProfile? CurrentResolutionProfile { get; }
 
@@ -42,7 +45,24 @@ public sealed class Poe2WindowResolutionService(
     private bool _uiBrightnessWarningShown;
     private string _lastCustomRegionKey = string.Empty;
 
-    public OcrCaptureRegion? CurrentCaptureRegion => _currentCaptureRegion;
+    private volatile bool _controllerActive;
+    private volatile OcrCaptureRegion? _controllerRegion;
+    public OcrCaptureRegion? PrimaryRegion => _currentCaptureRegion;
+    public OcrCaptureRegion? ControllerRegion => _currentCaptureRegion is null ? null : _controllerRegion;
+    public bool ControllerActive { get => _controllerActive; set => _controllerActive = value; }
+    public OcrCaptureRegion? CurrentCaptureRegion =>
+        ControllerActive ? ControllerRegion ?? PrimaryRegion : PrimaryRegion;
+
+    internal static OcrCaptureRegion? ResolveControllerFrame(ControllerFrameOptions? frame, WindowCaptureContext client)
+    {
+        if (frame is null || frame.OffsetX < 0 || frame.OffsetY < 0 ||
+            frame.Width <= 0 || frame.Height <= 0 ||
+            frame.OffsetX > client.ClientWidth - frame.Width ||
+            frame.OffsetY > client.ClientHeight - frame.Height)
+            return null;
+
+        return new(client.ClientX + frame.OffsetX, client.ClientY + frame.OffsetY, frame.Width, frame.Height);
+    }
 
     public OcrResolutionProfile? CurrentResolutionProfile => _currentResolutionProfile;
 
@@ -190,6 +210,10 @@ public sealed class Poe2WindowResolutionService(
             _currentResolutionProfile = null;
             return;
         }
+
+        var controller = ResolveControllerFrame(windowOpts.ControllerFrame, _currentWindowCaptureContext);
+        _controllerRegion = controller == region ? null : controller;
+        if (_controllerRegion is null) ControllerActive = false;
 
         if (string.Equals(_currentResolutionKey, resolutionKey, StringComparison.OrdinalIgnoreCase) &&
             Equals(_currentCaptureRegion, region))

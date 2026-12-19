@@ -153,6 +153,9 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
     private int _lastDebugImageInterval;
     private string _lastDebugImageDirectory = string.Empty;
     private readonly LeaguePanelDetector _listDetector;
+    private PanelLayoutSelector? _layouts;
+    private (OcrCaptureRegion Primary, OcrCaptureRegion Controller)? _layoutFrames;
+    private OcrCaptureRegion? _previousRegion;
     private readonly OcrPerfTiming _perf = new();
     private readonly DebugMetricsCollector _metrics;
 
@@ -492,48 +495,25 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
             return string.Empty;
         }
         ValidateRegion(region);
-        _metrics.RegionInfo = $"{region.Width}x{region.Height}";
+        // Probe only the top of each configured frame before doing full capture and OCR.
 
-        // Pre-capture panel check: capture only the scan rectangle area (~40K px)
-        // instead of the full region (266K px) to check if the panel is still closed.
-        // Uses a direct CopyFromScreen to bypass the capture strategy's fallback chain.
-        var opts = _options.CurrentValue;
-        var scanRect = new OcrCaptureRegion(
-            region.X + (int)(region.Width * opts.PanelLeftFraction),
-            region.Y,
-            (int)(region.Width * (opts.PanelRightFraction - opts.PanelLeftFraction)),
-            (int)(region.Height * opts.PanelTopRowFraction));
         using (var preCapturePerf = _perf.Measure(OcrPerfTiming.Slot.AnchorCheck))
         {
-            using var directScanBitmap = CaptureDesktopRegionDirect(scanRect, _logger);
-            CaptureResult? fallbackScanCapture = null;
-            try
+            if (!TrySelectPanel(ref region, options))
             {
-                var scanBitmap = directScanBitmap;
-                if (scanBitmap is null)
-                {
-                    fallbackScanCapture = _captureStrategy.Capture(
-                        scanRect,
-                        _windowResolutionProvider.CurrentWindowCaptureContext,
-                        options);
-                    scanBitmap = fallbackScanCapture?.Bitmap;
-                    if (scanBitmap is not null)
-                        _logger.LogWarning("Direct anchor capture failed; using the configured capture strategy for the anchor check.");
-                }
-
-                _logger.LogTrace("GDI: anchor capture result={HasBitmap}", scanBitmap is not null);
-                if (scanBitmap is null || !TryDetectPanelOpen(scanBitmap, options, region))
-                {
-                    _metrics.AnchorCheckFails++;
-                    _metrics.InterfaceDetected = false;
-                    return string.Empty;
-                }
-                _metrics.AnchorCheckPasses++;
+                _metrics.AnchorCheckFails++;
+                _metrics.InterfaceDetected = false;
+                return string.Empty;
             }
-            finally
+            _metrics.AnchorCheckPasses++;
+            if (_previousRegion != region)
             {
-                fallbackScanCapture?.Bitmap.Dispose();
+                _previousRegion = region;
+                _lastOcrOptions = null;
+                _lastOcrText = "";
+                _lastSnapshot = null;
             }
+            _metrics.RegionInfo = $"{region.Width}x{region.Height}";
         }
 
         var configuredMode = options.CaptureMode?.ToLowerInvariant() ?? "printwindow";
@@ -962,6 +942,58 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
         }
     }
 
+    private bool TrySelectPanel(ref OcrCaptureRegion region, OcrOptions options)
+    {
+        Bitmap? CaptureAnchor(OcrCaptureRegion frame)
+        {
+            var scanRect = new OcrCaptureRegion(
+                frame.X + (int)(frame.Width * options.PanelLeftFraction), frame.Y,
+                (int)(frame.Width * (options.PanelRightFraction - options.PanelLeftFraction)),
+            (int)(frame.Height * options.PanelTopRowFraction));
+            var bitmap = CaptureDesktopRegionDirect(scanRect, _logger);
+            if (bitmap is not null) return bitmap;
+            var fallback = _captureStrategy.Capture(scanRect, _windowResolutionProvider.CurrentWindowCaptureContext, options);
+            if (fallback?.Bitmap is not null)
+                _logger.LogWarning("Direct anchor capture failed; using the configured capture strategy for the anchor check.");
+            return fallback?.Bitmap;
+        }
+
+        using var primary = CaptureAnchor(region);
+        if (_windowResolutionProvider.ControllerRegion is not { } controller)
+        {
+            _layouts = null;
+            _layoutFrames = null;
+            return primary is not null && TryDetectPanelOpen(primary, options, region);
+        }
+
+        if (_layouts is null || _layoutFrames != (region, controller))
+        {
+            _layouts = new PanelLayoutSelector(_options);
+            _layoutFrames = (region, controller);
+            _logger.LogInformation("Monitoring Runeshape frames: mouse and keyboard {Primary}, controller {Controller}",
+                region, controller);
+        }
+
+        using var secondary = CaptureAnchor(controller);
+        if (primary is null || secondary is null || !_layouts.Update(primary, secondary))
+        {
+            _lastInterfaceDetected = false;
+            _dashboard.SetStatus("Waiting for league panel", "amber");
+            return false;
+        }
+
+        if (_layouts.ControllerActive) region = controller;
+        if (_windowResolutionProvider.ControllerActive != _layouts.ControllerActive)
+        {
+            _windowResolutionProvider.ControllerActive = _layouts.ControllerActive;
+            _logger.LogInformation("Runeshape layout changed to {Layout} at {Region}",
+                _layouts.ControllerActive ? "controller" : "mouse and keyboard", region);
+        }
+        _dashboard.SetStatus("Scanning league panel", "green");
+        _lastInterfaceDetected = true;
+        return true;
+    }
+
     private bool TryDetectPanelOpen(Bitmap capturedBitmap, OcrOptions options, OcrCaptureRegion region)
     {
         bool panelOpen = _listDetector.Update(capturedBitmap, out var diag);
@@ -1149,7 +1181,7 @@ public sealed class OcrLeagueWindowReader : ILeagueWindowReader, IDisposable
 
     private OcrCaptureRegion ResolveCaptureRegion()
     {
-        var region = _windowResolutionProvider.CurrentCaptureRegion ?? throw new InvalidOperationException("No OCR capture region is available. Add/update the current resolution in OcrResolutionProfiles.");
+        var region = _windowResolutionProvider.PrimaryRegion ?? throw new InvalidOperationException("No OCR capture region is available. Add/update the current resolution in OcrResolutionProfiles.");
         return region;
     }
 

@@ -21,6 +21,7 @@ public sealed class PricingOverlayRenderer(
     private readonly IOptionsMonitor<OcrOptions> _ocrOptions = ocrOptions;
     private Thread? _overlayThread;
     private PriceOverlayForm? _overlayForm;
+    private OcrCaptureRegion? _lastRenderedRegion;
     private string _lastContentHash = string.Empty;
 
     // PriceOverlayForm.SetLogger is called after form creation in EnsureOverlayThreadStarted.
@@ -62,13 +63,14 @@ public sealed class PricingOverlayRenderer(
 
             // Skip render when content unchanged (same items + same prices)
             var hash = BuildContentHash(snapshot, pricesByItemName);
-            if (hash == _lastContentHash)
+            if (hash == _lastContentHash && captureRegion == _lastRenderedRegion)
             {
                 logger.LogTrace("PriceOverlay: content unchanged (hash={Hash}), skipping render", hash[..Math.Min(24, hash.Length)]);
                 return;
             }
             logger.LogDebug("PriceOverlay: content changed (new hash={Hash}, {Count} items)", hash[..Math.Min(24, hash.Length)], itemCount);
             _lastContentHash = hash;
+            _lastRenderedRegion = captureRegion;
 
             List<Rectangle> rows;
             if (snapshot.RowYPositions is { Count: > 0 } positions && positions.Count == itemCount)

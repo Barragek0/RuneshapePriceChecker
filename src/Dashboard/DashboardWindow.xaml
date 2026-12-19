@@ -1268,6 +1268,20 @@
                                                         Click="ReRunSetup_Click">
                                                     Re-run initial setup
                                                 </Button>
+                                                <Button Content="Set controller" Width="120" Height="24"
+                                                        HorizontalAlignment="Left" Margin="14,4,0,0" FontSize="11"
+                                                        Background="{StaticResource SurfaceAltBrush}"
+                                                        Foreground="{StaticResource AccentBrush}"
+                                                        BorderBrush="{StaticResource BorderBrush}"
+                                                        ToolTip="Adjust only the controller capture frame"
+                                                        Click="SetController_Click"/>
+                                                <Button Content="Set keyboard" Width="120" Height="24"
+                                                        HorizontalAlignment="Left" Margin="14,4,0,0" FontSize="11"
+                                                        Background="{StaticResource SurfaceAltBrush}"
+                                                        Foreground="{StaticResource AccentBrush}"
+                                                        BorderBrush="{StaticResource BorderBrush}"
+                                                        ToolTip="Adjust only the keyboard capture frame"
+                                                        Click="SetKeyboard_Click"/>
                                                 <CheckBox x:Name="AutoRestartCheck"
                                                           AutomationProperties.AutomationId="AutoRestartCheck"
                                                           VerticalAlignment="Center"
