@@ -31,7 +31,7 @@ var releaseVersion = entryAssembly?.GetName().Version?.ToString() ?? "unknown";
 var sentryDsn = entryAssembly?.GetCustomAttributes<AssemblyMetadataAttribute>()
     .FirstOrDefault(attribute => string.Equals(attribute.Key, "SentryDsn", StringComparison.Ordinal))?.Value ?? string.Empty;
 var sentryReporter = SentryCrashReporter.Start(new SentryCrashReporterOptions(
-    bootstrapConfiguration.GetValue("App:SendAutomaticCrashReports", true) && !string.IsNullOrWhiteSpace(sentryDsn),
+    bootstrapConfiguration.GetValue("App:SendAutomaticCrashReports", true),
     sentryDsn,
     $"runeshape-price-checker@{releaseVersion}",
     "production",

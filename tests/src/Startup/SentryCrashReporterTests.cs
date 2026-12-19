@@ -46,4 +46,22 @@ public sealed class SentryCrashReporterTests
         }
     }
 
+    [Fact]
+    public void MissingDsn_PreservesCachedReports()
+    {
+        var database = Path.Combine(SentryPaths.RootDirectory, $"database-missing-dsn-{Guid.NewGuid():N}");
+        var sentinel = Path.Combine(database, "pending-report");
+        Directory.CreateDirectory(database);
+        File.WriteAllText(sentinel, "pending");
+        try
+        {
+            using var reporter = SentryCrashReporter.Start(new SentryCrashReporterOptions(
+                true, string.Empty, "test", "test", database, SentryPaths.HandlerPath,
+                string.Empty, string.Empty, string.Empty, string.Empty));
+            Assert.False(reporter.IsEnabled);
+            Assert.True(File.Exists(sentinel));
+        }
+        finally { Directory.Delete(database, recursive: true); }
+    }
+
 }

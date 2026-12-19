@@ -1268,15 +1268,23 @@
                                                         Click="ReRunSetup_Click">
                                                     Re-run initial setup
                                                 </Button>
-                                                <Button Content="Set controller" Width="120" Height="24"
-                                                        HorizontalAlignment="Left" Margin="14,4,0,0" FontSize="11"
+                                                <Button Content="Set controller"
+                                                        Width="120"
+                                                        Height="24"
+                                                        HorizontalAlignment="Left"
+                                                        Margin="14,4,0,0"
+                                                        FontSize="11"
                                                         Background="{StaticResource SurfaceAltBrush}"
                                                         Foreground="{StaticResource AccentBrush}"
                                                         BorderBrush="{StaticResource BorderBrush}"
                                                         ToolTip="Adjust only the controller capture frame"
                                                         Click="SetController_Click"/>
-                                                <Button Content="Set keyboard" Width="120" Height="24"
-                                                        HorizontalAlignment="Left" Margin="14,4,0,0" FontSize="11"
+                                                <Button Content="Set keyboard"
+                                                        Width="120"
+                                                        Height="24"
+                                                        HorizontalAlignment="Left"
+                                                        Margin="14,4,0,0"
+                                                        FontSize="11"
                                                         Background="{StaticResource SurfaceAltBrush}"
                                                         Foreground="{StaticResource AccentBrush}"
                                                         BorderBrush="{StaticResource BorderBrush}"
@@ -1305,7 +1313,7 @@
                                                         <TextBlock Text="Automatic crash reporting"
                                                                    VerticalAlignment="Center"/>
                                                         <TextBlock Style="{StaticResource TooltipIcon}"
-                                                                   ToolTip="Automatically sends a small crash dump, bounded application logs, and sanitized system/OCR diagnostics to Sentry after a fatal crash. It never sends screenshots, raw settings, tokens, or account information. Changes take effect after restarting the app."/>
+                                                                   ToolTip="Automatically sends a crash dump, recent application logs, and system/OCR diagnostics to Sentry after a fatal crash. Logs and dumps can contain sensitive information, including file paths and data in memory. Screenshots and the settings file are not intentionally attached. Changes take effect after restarting the app."/>
                                                     </StackPanel>
                                                 </CheckBox>
 
@@ -1746,17 +1754,48 @@
                                                            ToolTip="Show a semi-transparent overlay marking the OCR capture region, detected item rows, and cursor position"/>
                                             </StackPanel>
                                         </CheckBox>
-                                        <StackPanel x:Name="DebugOverlayElementsPanel" Margin="20,4,0,0" Visibility="Collapsed">
-                                            <TextBlock Text="Overlay elements" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,2"/>
-                                            <CheckBox Tag="CaptureFrame" Content="Capture frame" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="CropBounds" Content="Crop bounds" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="DetectedRows" Content="Detected row boxes" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="RejectedRows" Content="Rejected row boxes" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="TextBoundary" Content="Text column boundary" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="CaptureStatus" Content="Capture status" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="OcrText" Content="Recognized text" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="TranslatedText" Content="Translated text" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
-                                            <CheckBox Tag="BannerOutline" Content="Banner outline" Checked="AutoSetting_Changed" Unchecked="AutoSetting_Changed"/>
+                                        <StackPanel x:Name="DebugOverlayElementsPanel"
+                                                Margin="20,4,0,0"
+                                                Visibility="Collapsed">
+                                            <TextBlock Text="Overlay elements"
+                                                    Foreground="{StaticResource TextSecondary}"
+                                                    Margin="0,2,0,2"/>
+                                            <CheckBox Tag="CaptureFrame"
+                                                    Content="Capture frame"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="CropBounds"
+                                                    Content="Crop bounds"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="DetectedRows"
+                                                    Content="Detected row boxes"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="RejectedRows"
+                                                    Content="Rejected row boxes"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="TextBoundary"
+                                                    Content="Text column boundary"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="CaptureStatus"
+                                                    Content="Capture status"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="OcrText"
+                                                    Content="Recognized text"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="TranslatedText"
+                                                    Content="Translated text"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
+                                            <CheckBox Tag="BannerOutline"
+                                                    Content="Banner outline"
+                                                    Checked="AutoSetting_Changed"
+                                                    Unchecked="AutoSetting_Changed"/>
                                         </StackPanel>
                                         <CheckBox x:Name="HideDebugOverlayCheck"
                                                   Margin="20,4,0,0"
@@ -1819,19 +1858,40 @@
                                               Background="Transparent">
                                     <StackPanel>
 
-                                        <TextBlock Style="{StaticResource SectionHeader}" Text="Activity" Margin="0,4,0,6"/>
-                                        <Border Background="{StaticResource SurfaceAltBrush}" CornerRadius="6" Padding="12,8" Margin="0,0,0,6">
+                                        <TextBlock Style="{StaticResource SectionHeader}"
+                                                Text="Activity"
+                                                Margin="0,4,0,6"/>
+                                        <Border Background="{StaticResource SurfaceAltBrush}"
+                                                CornerRadius="6"
+                                                Padding="12,8"
+                                                Margin="0,0,0,6">
                                             <StackPanel>
-                                                <TextBlock Text="OCR" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
-                                                <TextBlock x:Name="DbgOcrActivity" Text="Starting" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                                <TextBlock Text="Background services" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
+                                                <TextBlock Text="OCR"
+                                                        Foreground="{StaticResource TextSecondary}"
+                                                        FontSize="11"/>
+                                                <TextBlock x:Name="DbgOcrActivity"
+                                                        Text="Starting"
+                                                        Foreground="{StaticResource TextPrimary}"
+                                                        TextWrapping="Wrap"
+                                                        Margin="0,0,0,6"/>
+                                                <TextBlock Text="Background services"
+                                                        Foreground="{StaticResource TextSecondary}"
+                                                        FontSize="11"/>
                                                 <ItemsControl x:Name="DbgServices">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
                                                             <Grid Margin="0,2,0,0">
-                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextPrimary}" TextWrapping="Wrap"/>
-                                                                <TextBlock Grid.Column="1" Text="{Binding State}" Foreground="{StaticResource TextSecondary}" Margin="8,0,0,0"/>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="{Binding Name}"
+                                                                        Foreground="{StaticResource TextPrimary}"
+                                                                        TextWrapping="Wrap"/>
+                                                                <TextBlock Grid.Column="1"
+                                                                        Text="{Binding State}"
+                                                                        Foreground="{StaticResource TextSecondary}"
+                                                                        Margin="8,0,0,0"/>
                                                             </Grid>
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>

@@ -133,8 +133,9 @@
     <EmbeddedResource Include="$(MSBuildProjectDirectory)\native\SentryNative\runtime\win-x64\manifest.json" Visible="false" Condition="Exists('$(MSBuildProjectDirectory)\native\SentryNative\runtime\win-x64\manifest.json')" />
   </ItemGroup>
 
-  <Target Name="ValidateSentryDsn" BeforeTargets="Publish" Condition="'$(Configuration)' == 'Release' and '$(SentryDsn)' != ''">
-    <Error Condition="!$([System.String]::Copy('$(SentryDsn)').StartsWith('https://')) and !$([System.String]::Copy('$(SentryDsn)').StartsWith('http://'))" Text="SentryDsn must be an HTTP or HTTPS DSN." />
+  <Target Name="ValidateSentryDsn" BeforeTargets="Publish" Condition="'$(Configuration)' == 'Release'">
+    <Warning Condition="'$(SentryDsn)' == ''" Text="SentryDsn is not configured; this build will not send automatic crash reports." />
+    <Error Condition="'$(SentryDsn)' != '' and !$([System.String]::Copy('$(SentryDsn)').StartsWith('https://')) and !$([System.String]::Copy('$(SentryDsn)').StartsWith('http://'))" Text="SentryDsn must be an HTTP or HTTPS DSN." />
   </Target>
 
   <!-- Hot reload: use separate output directory so bin/Debug is never locked -->

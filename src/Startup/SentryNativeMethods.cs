@@ -139,11 +139,13 @@ internal sealed class SentryCrashReporter : IDisposable
 
     internal static SentryCrashReporter Start(SentryCrashReporterOptions options)
     {
-        if (!options.Enabled || string.IsNullOrWhiteSpace(options.Dsn))
+        if (!options.Enabled)
         {
             TryDeleteDirectory(options.DatabaseDirectory);
             return new(false);
         }
+        if (string.IsNullOrWhiteSpace(options.Dsn))
+            return new(false);
 
         var nativeOptions = IntPtr.Zero;
         var nativeInitialized = false;
