@@ -110,6 +110,20 @@ public class ItemNameParserTests
         Assert.Equal(expectedName, result.Name);
     }
 
+    [Theory]
+    [InlineData("1x Thaumaturgic Flux (Level g)", "Thaumaturgic Flux", 1, 9)]
+    [InlineData("2x Thaumaturgic Flux (LEVEL G)", "Thaumaturgic Flux", 2, 9)]
+    [InlineData("1x Thaumaturgic Flux (Level 9)", "Thaumaturgic Flux", 1, 9)]
+    [InlineData("1x Thaumaturgic Flux (Level 19)", "Thaumaturgic Flux", 1, 19)]
+    [InlineData("1x Level Ground", "Level Ground", 1, 0)]
+    public void ParseDetectedItem_RecognizesMisreadLevelNine(string raw, string name, int quantity, int level)
+    {
+        var result = ItemNameParser.ParseDetectedItem(raw);
+        Assert.Equal(name, result.Name);
+        Assert.Equal(quantity, result.Quantity);
+        Assert.Equal(level, result.Level);
+    }
+
     [Fact]
     public void ParseDetectedItem_NormalItem_DoesNotStripAnything()
     {

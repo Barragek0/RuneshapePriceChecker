@@ -100,4 +100,23 @@ public class PricingCacheTests
         var cache = await CreateCacheAsync("pricing-mock.json");
         Assert.NotNull(cache.TryGetPriceQuote("Uncut Support Gem"));
     }
+
+    [Fact]
+    public async Task MisreadLevelNine_ResolvesTheCorrectLevelPrice()
+    {
+        var prices = new Dictionary<string, decimal>
+        {
+            ["Thaumaturgic Flux (Level 9)"] = 9m,
+            ["Thaumaturgic Flux (Level 19)"] = 19m
+        };
+        var source = new MockPricingSource(new PricingSnapshot(prices, new Dictionary<string, (decimal, decimal)>(), 150m, 1m, 1m, 150m));
+        var cache = new InMemoryPricingCache(source, new StaticOptionsMonitor<PricingCacheOptions>(new PricingCacheOptions()), NullLogger<InMemoryPricingCache>.Instance);
+        await cache.RefreshAsync(CancellationToken.None);
+
+        var item = ItemNameParser.ParseDetectedItem("1x Thaumaturgic Flux (Level g)");
+        var quote = cache.TryGetPriceQuote($"{item.Name} (Level {item.Level})", item.Quantity);
+
+        Assert.NotNull(quote);
+        Assert.Equal(9m, quote.RepresentativeChaosValue);
+    }
 }

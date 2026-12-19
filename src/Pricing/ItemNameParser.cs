@@ -15,6 +15,7 @@ public static class ItemNameParser
     private static readonly Regex TieredOrb = new("^(?:GREATER|PERFECT)\\s+(ORB OF .+)$", RegexOptions.Compiled);
     private static readonly Regex TieredRune = new("^(?:GREATER|PERFECT)\\s+(.+\\s+RUNE)$", RegexOptions.Compiled);
     private static readonly Regex LevelSuffix = new(@"\s+\S+\s*\d+[)\]]?\s*$", RegexOptions.Compiled);
+    private static readonly Regex MisreadLevelNine = new(@"(?<prefix>\bLevel\s+)g(?=\s*[)\]]?\s*$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex QuantitySuffixWithX = new(@"^(?<name>.+)\s[xX]\s*(?<quantity>\d+|[AaIiLlTt|Oo0])\s*$", RegexOptions.Compiled);
     private static readonly Regex TrailingQuantityNumber = new(@"^(?<name>.+)\s+(?<quantity>\d+)\s*$", RegexOptions.Compiled);
     private static readonly Regex KoreanQuantitySuffix = new(@"^(?<name>.+?)\s+(?<quantity>\d+)\s*개\s*$", RegexOptions.Compiled);
@@ -186,6 +187,7 @@ public static class ItemNameParser
         if (string.IsNullOrWhiteSpace(text))
             return (text, 0);
 
+        text = MisreadLevelNine.Replace(text, "${prefix}9");
         var match = LevelSuffix.Match(text);
         if (!match.Success)
             return (text, 0);
