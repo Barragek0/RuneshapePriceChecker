@@ -8,6 +8,10 @@ Console.Error.WriteLine($"CrashSimulator: triggering '{crashType}'");
 Console.Error.WriteLine($"Base: {AppContext.BaseDirectory}");
 Console.Error.WriteLine($"Logs: {Path.Combine(AppContext.BaseDirectory, "logs")}");
 
+// The simulator deliberately triggers failures. Child processes inherit this error
+// mode, keeping Windows error dialogs from blocking unattended crash tests.
+_ = SetErrorMode(0x0002);
+
 CrashLogger.PrepareSession();
 AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
 {
@@ -75,6 +79,9 @@ switch (crashType)
 Console.Error.WriteLine("ERROR: No crash occurred (unexpected)");
 reporter.Dispose();
 return 1;
+
+[DllImport("kernel32.dll")]
+static extern uint SetErrorMode(uint mode);
 
 [MethodImpl(MethodImplOptions.NoInlining)]
 static void Recurse(int depth)
