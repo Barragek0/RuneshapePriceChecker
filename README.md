@@ -266,3 +266,5 @@ You can switch pricing sources anytime in Settings under **Pricing**.
  - Analyse the codebase and look for the areas in need of refactoring the most for readability.
  - Write all tests in the /tests/ project (this would have taken me weeks to do myself, with AI it only took a day or so)
  - Generate translation data files (`ocr/unique-category-map.json`) by extracting and mapping base-type keywords across all 7 supported languages — a task that would have required manual translation of hundreds of game terms
+
+ 1.0 Update: I have much less free time as I'm working on developing a game, so i'll be using AI more extensively to make changes for the next few leagues
