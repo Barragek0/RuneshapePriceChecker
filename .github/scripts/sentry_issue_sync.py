@@ -15,6 +15,8 @@ BOT = "github-actions[bot]"
 MARKER = re.compile(r"<!-- sentry-sync:([0-9]+):([0-9]+):([0-9TZ]+) -->")
 SAFE_PATH = re.compile(r"[A-Za-z0-9_./-]+\.cs\Z")
 SAFE_TYPES = {
+    "STATUS_HEAP_CORRUPTION", "STATUS_STACK_BUFFER_OVERRUN",
+    "STATUS_ACCESS_VIOLATION", "STATUS_STACK_OVERFLOW", "STATUS_BREAKPOINT",
     "System.NullReferenceException", "System.InvalidOperationException",
     "System.ArgumentException", "System.ArgumentNullException",
     "System.ArgumentOutOfRangeException", "System.IndexOutOfRangeException",
@@ -24,6 +26,14 @@ SAFE_TYPES = {
     "EXCEPTION_ACCESS_VIOLATION", "EXCEPTION_ACCESS_VIOLATION_READ",
     "EXCEPTION_ACCESS_VIOLATION_WRITE", "EXCEPTION_STACK_OVERFLOW",
 }
+FORMAT_MARKER = "<!-- sentry-sync-format:2 -->"
+SAFE_MODULES = {"ntdll.dll", "kernel32.dll", "kernelbase.dll", "ucrtbase.dll",
+                "coreclr.dll", "clr.dll", "runeshapepricechecker.exe"}
+SAFE_SYMBOLS = {"RtlFreeHeap", "RtlAllocateHeap", "RtlReportCriticalFailure", "RtlRaiseException",
+                "RtlUserThreadStart", "BaseThreadInitThunk", "RaiseException", "UnhandledExceptionFilter",
+                "KiUserExceptionDispatcher", "NtTerminateProcess", "abort", "free", "malloc"}
+ADDRESS = re.compile(r"0x[0-9a-fA-F]{4,16}\Z")
+VERSION = re.compile(r"(?:runeshape-price-checker@)?([0-9]{1,5}(?:\.[0-9]{1,5}){1,3})\Z")
 
 
 class SyncError(Exception):
@@ -116,7 +126,7 @@ def tracked_sources():
 
 
 def public_crash_details(event, sources):
-    """Never copy free-form event fields, paths, function names, or values."""
+    """Publish only validated crash fields and known system-module symbols."""
     types = set()
     frames = []
     if not isinstance(event, dict):
@@ -137,17 +147,70 @@ def public_crash_details(event, sources):
                     continue
                 filename = frame.get("filename")
                 line = frame.get("lineNo")
-                if not isinstance(filename, str) or len(filename) > 4096:
-                    continue
-                if type(line) is not int or not 1 <= line <= 10000000:
-                    continue
-                normalized = filename.replace("\\", "/").lower()
-                matches = [path for path in sources if normalized == path.lower() or normalized.endswith("/" + path.lower())]
-                if len(matches) == 1:
-                    frame_text = "`" + matches[0] + ":" + str(line) + "`"
-                    if frame_text not in frames:
-                        frames.append(frame_text)
-    return types, frames[-15:]
+                parts = []
+                if isinstance(filename, str) and len(filename) <= 4096 and type(line) is int and 1 <= line <= 10000000:
+                    normalized = filename.replace("\\", "/").lower()
+                    matches = [path for path in sources if normalized == path.lower() or normalized.endswith("/" + path.lower())]
+                    if len(matches) == 1:
+                        parts.append(matches[0] + ":" + str(line))
+                package = frame.get("package") or frame.get("module") or ""
+                module = package.replace("\\", "/").rsplit("/", 1)[-1].lower() if isinstance(package, str) else ""
+                if module in SAFE_MODULES:
+                    symbol = frame.get("function") or frame.get("symbol")
+                    parts.append(module)
+                    if isinstance(symbol, str) and symbol in SAFE_SYMBOLS:
+                        parts.append(symbol)
+                address = frame.get("instructionAddr")
+                if isinstance(address, str) and ADDRESS.fullmatch(address):
+                    parts.append(address)
+                if parts:
+                    frames.append(" ".join(parts))
+    return types, frames[-100:]
+
+
+def event_fields(event):
+    event = event if isinstance(event, dict) else {}
+    release = event.get("release") or {}
+    release = release.get("version", "") if isinstance(release, dict) else release
+    match = VERSION.fullmatch(release) if isinstance(release, str) else None
+    version = match.group(1) if match else None
+    contexts = event.get("contexts") or {}
+    os_context = contexts.get("os") or {} if isinstance(contexts, dict) else {}
+    os_name = os_context.get("name") if isinstance(os_context, dict) else None
+    os_version = os_context.get("version") if isinstance(os_context, dict) else None
+    os_build = os_context.get("build") if isinstance(os_context, dict) else None
+    os_parts = []
+    if os_name == "Windows":
+        os_parts.append("Windows")
+        for value in (os_version, os_build):
+            if isinstance(value, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){0,4}", value):
+                os_parts.append(value)
+    handled = None
+    for entry in event.get("entries", []):
+        if isinstance(entry, dict) and entry.get("type") == "exception":
+            for exception in (entry.get("data") or {}).get("values", []):
+                if isinstance(exception, dict):
+                    mechanism = exception.get("mechanism") or {}
+                    if isinstance(mechanism, dict) and type(mechanism.get("handled")) is bool:
+                        handled = mechanism["handled"]
+    if handled is None:
+        for tag in event.get("tags", []):
+            if isinstance(tag, dict) and tag.get("key") == "handled" and tag.get("value") in ("yes", "no"):
+                handled = tag["value"] == "yes"
+    return version, " ".join(os_parts) or None, handled
+
+
+def issue_title(group, event):
+    types, _ = public_crash_details(event, [])
+    title = group.get("title")
+    if isinstance(title, str):
+        types.update(name for name in SAFE_TYPES if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", title))
+    name = sorted(types)[0] if types else "Unknown error"
+    level = (event or {}).get("level") if isinstance(event, dict) else None
+    prefix = "Fatal Error" if level == "fatal" or group.get("level") == "fatal" else "Error"
+    # Extract only a structured hexadecimal address; never copy the free-form title.
+    address = re.search(r"(?<![A-Za-z0-9])0x[0-9a-fA-F]{4,16}(?![A-Za-z0-9])", title) if isinstance(title, str) else None
+    return prefix + ": " + name + (" / " + address.group(0) if address else "")
 
 
 def state_marker(issue):
@@ -160,13 +223,20 @@ def summary(issue, event, sources):
     first_seen = timestamp(issue["firstSeen"])
     last_seen = timestamp(issue["lastSeen"])
     types, frames = public_crash_details(event, sources)
-    lines = [state_marker(issue), "Sentry issue ID: `" + issue_id + "`",
+    version, os_version, handled = event_fields(event)
+    lines = [state_marker(issue), FORMAT_MARKER, "Sentry issue ID: `" + issue_id + "`",
              "Occurrences: " + count, "First seen (UTC): `" + first_seen + "`",
              "Last seen (UTC): `" + last_seen + "`"]
+    if handled is not None:
+        lines.append("Type: " + ("Handled" if handled else "Unhandled"))
+    if version:
+        lines.append("Version: " + version)
+    if os_version:
+        lines.append("OS: " + os_version)
     if types:
         lines.append("Exception type: " + ", ".join("`" + value + "`" for value in sorted(types)))
     if frames:
-        lines.extend(["", "Repository source locations:", *["- " + frame for frame in frames]])
+        lines.extend(["", "Stack trace:", "```text", *frames, "```"])
     return "\n".join(lines)
 
 
@@ -182,6 +252,7 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
                 raise SyncError("Duplicate generated GitHub issues require manual resolution")
             existing[group_id] = issue
 
+    labels_ready = False
     for group in sentry_issues(sentry_base, sentry_token, project_id):
         group_id = numeric(group["id"])
         project = group.get("project") or {}
@@ -190,25 +261,36 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
         marker = state_marker(group)
         issue = existing.get(group_id)
         if issue:
-            known = marker in (issue.get("body") or "")
-            if not known:
-                number = numeric(issue["number"])
-                for comment in github_pages(github_base, github_token, "/issues/" + number + "/comments"):
-                    if (comment.get("user") or {}).get("login") == BOT and marker in (comment.get("body") or ""):
-                        known = True
-                        break
+            body = issue.get("body") or ""
+            known = marker in body and FORMAT_MARKER in body
+            number = numeric(issue["number"])
+            for comment in github_pages(github_base, github_token, "/issues/" + number + "/comments") if not known else []:
+                body = comment.get("body") or ""
+                if (comment.get("user") or {}).get("login") == BOT and marker in body and FORMAT_MARKER in body:
+                    known = True
+                    break
             if known:
                 continue
 
+        if not labels_ready:
+            labels = github_pages(github_base, github_token, "/labels")
+            if not any(label.get("name", "").lower() == "sentry" for label in labels):
+                request_json(github_base + "/labels", github_token, "POST",
+                             {"name": "sentry", "color": "6e40c9", "description": "Reports synchronized from Sentry"})
+            labels_ready = True
         event, _ = request_json(sentry_base + "issues/" + group_id + "/events/latest/", sentry_token)
         body = summary(group, event, sources)
         if issue:
+            if issue.get("title") == "Sentry crash " + group_id:
+                request_json(github_base + "/issues/" + number, github_token, "PATCH", {"title": issue_title(group, event)})
+            if not any(isinstance(label, dict) and label.get("name", "").lower() == "sentry" for label in issue.get("labels", [])):
+                request_json(github_base + "/issues/" + number + "/labels", github_token, "POST", {"labels": ["sentry"]})
             request_json(github_base + "/issues/" + numeric(issue["number"]) + "/comments", github_token,
                          "POST", {"body": body})
         else:
             body = "Automatically reported from Sentry. Only allowlisted fields are published.\n\n" + body
             created, _ = request_json(github_base + "/issues", github_token, "POST",
-                                      {"title": "Sentry crash " + group_id, "body": body})
+                                      {"title": issue_title(group, event), "body": body, "labels": ["sentry"]})
             existing[group_id] = created
 
 

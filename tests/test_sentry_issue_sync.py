@@ -34,7 +34,30 @@ class SentryIssueSyncTests(unittest.TestCase):
         self.assertNotIn("example.com", result)
         self.assertNotIn("secret-token", result)
         self.assertIn("System.NullReferenceException", result)
-        self.assertIn("`src/Program.cs:19`", result)
+        self.assertIn("src/Program.cs:19", result)
+
+    def test_native_crash_details_are_useful_and_exclude_private_values(self):
+        event = {
+            "level": "fatal", "release": {"version": "runeshape-price-checker@1.1.0.0"},
+            "contexts": {"os": {"name": "Windows", "version": "10.0.26100", "build": "26100"}},
+            "entries": [{"type": "exception", "data": {"values": [{
+                "type": "STATUS_HEAP_CORRUPTION", "mechanism": {"handled": False},
+                "value": "C:/Users/Alice/private@example.com",
+                "stacktrace": {"frames": [
+                    {"package": "C:/Windows/System32/ntdll.dll", "function": "RtlFreeHeap", "instructionAddr": "0x7ff99e7a2f75"},
+                    {"package": "ntdll.dll", "function": "AlicePrivate"},
+                    {"package": "C:/Users/Alice/secret.dll", "function": "AlicePrivate", "filename": "C:/Users/Alice/private.cs"},
+                ]},
+            }]}}],
+        }
+        group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
+                 "lastSeen": "2026-12-20T02:00:00Z", "title": "STATUS_HEAP_CORRUPTION / 0x7ff99e7a2f75"}
+        text = sync.summary(group, event, [])
+        self.assertEqual(sync.issue_title(group, event), "Fatal Error: STATUS_HEAP_CORRUPTION / 0x7ff99e7a2f75")
+        for expected in ("Unhandled", "1.1.0.0", "Windows 10.0.26100 26100", "ntdll.dll RtlFreeHeap 0x7ff99e7a2f75"):
+            self.assertIn(expected, text)
+        for forbidden in ("Alice", "example.com", "secret.dll"):
+            self.assertNotIn(forbidden, text)
 
     def test_unknown_exception_and_ambiguous_or_invalid_paths_are_not_published(self):
         event = {"entries": [{"type": "exception", "data": {"values": [{
@@ -61,10 +84,12 @@ class SentryIssueSyncTests(unittest.TestCase):
                 return [dict(group)], {}
             if path.endswith("/organizations/acme/issues/42/events/latest/"):
                 return {"entries": [], "user": {"email": "private@example.com"}}, {}
+            if path.endswith("/repos/owner/repo/labels") and method == "GET":
+                return [{"name": "sentry"}], {}
             if path.endswith("/repos/owner/repo/issues") and method == "GET":
                 return list(stored_issues), {}
             if path.endswith("/repos/owner/repo/issues") and method == "POST":
-                issue = {"number": 10, "body": payload["body"], "user": {"login": sync.BOT}}
+                issue = {"number": 10, "title": payload["title"], "labels": [{"name": "sentry"}], "body": payload["body"], "user": {"login": sync.BOT}}
                 stored_issues.append(issue)
                 posts.append(payload)
                 return issue, {}
@@ -103,6 +128,40 @@ class SentryIssueSyncTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in result], ["1", "2"])
         self.assertEqual(urlparse(calls[1]).hostname, "sentry.io")
         self.assertEqual(parse_qs(urlparse(calls[1]).query)["cursor"], ["0:100:0"])
+
+    def test_existing_issue_is_enriched_even_without_new_events(self):
+        group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
+                 "lastSeen": "2026-12-20T02:00:00Z", "project": {"id": "123"}}
+        issue = {"number": 10, "title": "Sentry crash 42", "labels": [],
+                 "body": sync.state_marker(group), "user": {"login": sync.BOT}}
+        comments, mutations = [], []
+
+        def fake_request(url, token, method="GET", payload=None):
+            path = urlparse(url).path
+            if method != "GET":
+                mutations.append((method, path, payload))
+                if path.endswith("/comments"):
+                    comments.append({"body": payload["body"], "user": {"login": sync.BOT}})
+                return {}, {}
+            if path.endswith("/organizations/acme/issues/"):
+                return [group], {}
+            if path.endswith("/events/latest/"):
+                return {"entries": []}, {}
+            if path.endswith("/repos/owner/repo/issues"):
+                return [issue], {}
+            if path.endswith("/comments"):
+                return comments, {}
+            if path.endswith("/labels"):
+                return [{"name": "sentry"}], {}
+            raise AssertionError(path)
+
+        with mock.patch.object(sync, "request_json", side_effect=fake_request):
+            for _ in range(2):
+                sync.sync("https://sentry.io/api/0/organizations/acme/", "token", "123",
+                          "https://api.github.com/repos/owner/repo", "token", [])
+        self.assertEqual(len(comments), 1)
+        self.assertEqual(len(mutations), 3)
+        self.assertIn(sync.FORMAT_MARKER, comments[0]["body"])
 
     def test_invalid_fields_are_rejected(self):
         for value in ["42 secret", "-1", "1\nextra", None]:
