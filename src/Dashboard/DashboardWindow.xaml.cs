@@ -854,6 +854,8 @@ public sealed partial class DashboardWindow : Window
             DragMove();
     }
 
+    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
     private static readonly SolidColorBrush HeaderFooterHover = new(Color.FromRgb(0x2A, 0x2E, 0x38));
 
     private void Section_MouseEnter(object sender, MouseEventArgs e)
@@ -1352,6 +1354,9 @@ public sealed partial class DashboardWindow : Window
 
     private void ForceTopmost()
     {
+        if (WindowState == WindowState.Minimized)
+            return;
+
         // Only set Topmost when it's not already true — avoids unnecessary WPF
         // dependency property invalidation.
         if (!Topmost)
