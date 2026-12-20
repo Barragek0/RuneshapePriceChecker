@@ -97,7 +97,7 @@ class SentryIssueSyncTests(unittest.TestCase):
         self.assertNotIn("Alice", fields)
         self.assertNotIn("example.com", fields)
 
-    def test_group_is_created_once_and_updated_once_per_changed_state(self):
+    def test_group_is_created_once_without_commenting_on_later_events(self):
         group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
                  "lastSeen": "2026-12-20T02:00:00Z", "project": {"id": "123"}}
         stored_issues = []
@@ -137,7 +137,7 @@ class SentryIssueSyncTests(unittest.TestCase):
             for _ in range(2):
                 sync.sync("https://sentry.io/api/0/organizations/acme/", "token", "123",
                           "https://api.github.com/repos/owner/repo", "token", [])
-        self.assertEqual(len(posts), 2)
+        self.assertEqual(len(posts), 1)
         self.assertNotIn("private@example.com", str(posts))
 
     def test_sentry_pagination_uses_only_cursor_from_link(self):
@@ -155,39 +155,29 @@ class SentryIssueSyncTests(unittest.TestCase):
         self.assertEqual(urlparse(calls[1]).hostname, "sentry.io")
         self.assertEqual(parse_qs(urlparse(calls[1]).query)["cursor"], ["0:100:0"])
 
-    def test_existing_issue_is_enriched_even_without_new_events(self):
+    def test_existing_issue_is_not_commented_on_or_recreated(self):
         group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
                  "lastSeen": "2026-12-20T02:00:00Z", "project": {"id": "123"}}
         issue = {"number": 10, "title": "Sentry crash 42", "labels": [],
                  "body": sync.state_marker(group), "user": {"login": sync.BOT}}
-        comments, mutations = [], []
+        mutations = []
 
         def fake_request(url, token, method="GET", payload=None):
             path = urlparse(url).path
             if method != "GET":
                 mutations.append((method, path, payload))
-                if path.endswith("/comments"):
-                    comments.append({"body": payload["body"], "user": {"login": sync.BOT}})
                 return {}, {}
             if path.endswith("/organizations/acme/issues/"):
                 return [group], {}
-            if path.endswith("/events/latest/"):
-                return {"entries": []}, {}
             if path.endswith("/repos/owner/repo/issues"):
                 return [issue], {}
-            if path.endswith("/comments"):
-                return comments, {}
-            if path.endswith("/labels"):
-                return [{"name": "sentry"}], {}
             raise AssertionError(path)
 
         with mock.patch.object(sync, "request_json", side_effect=fake_request):
             for _ in range(2):
                 sync.sync("https://sentry.io/api/0/organizations/acme/", "token", "123",
                           "https://api.github.com/repos/owner/repo", "token", [])
-        self.assertEqual(len(comments), 1)
-        self.assertEqual(len(mutations), 3)
-        self.assertIn(sync.FORMAT_MARKER, comments[0]["body"])
+        self.assertEqual(mutations, [])
 
     def test_only_resolved_sentry_groups_close_their_open_github_issues(self):
         base = {"count": "1", "firstSeen": "2026-12-20T01:00:00Z",
@@ -212,7 +202,63 @@ class SentryIssueSyncTests(unittest.TestCase):
         with mock.patch.object(sync, "request_json", side_effect=fake_request):
             sync.sync("https://sentry.io/api/0/organizations/acme/", "token", "123",
                       "https://api.github.com/repos/owner/repo", "token", [])
-        self.assertEqual(patches, [("/repos/owner/repo/issues/42", {"state": "closed"})])
+        self.assertEqual(patches, [("/repos/owner/repo/issues/42", {"state": "closed", "state_reason": "completed"})])
+
+    def test_regression_reopens_once_and_retries_without_duplicate_comments(self):
+        group = {"id": "42", "count": "3", "firstSeen": "2026-12-20T01:00:00Z",
+                 "lastSeen": "2026-12-20T02:00:00Z", "project": {"id": "123"},
+                 "status": "unresolved", "substatus": "regressed"}
+        issue = {"number": 10, "state": "closed", "closed_at": "2026-12-20T01:30:00Z",
+                 "body": sync.state_marker(group), "user": {"login": sync.BOT}}
+        comments = []
+        fail_reopen = [True]
+
+        def fake_request(url, token, method="GET", payload=None):
+            path = urlparse(url).path
+            if path.endswith("/organizations/acme/issues/"):
+                return [group], {}
+            if path.endswith("/organizations/acme/issues/42/events/latest/"):
+                return {"user": {"email": "private@example.com"}}, {}
+            if path.endswith("/repos/owner/repo/issues"):
+                return [issue], {}
+            if path.endswith("/issues/10/comments"):
+                if method == "POST":
+                    comments.append({"body": payload["body"], "user": {"login": sync.BOT}})
+                    return comments[-1], {}
+                return comments, {}
+            if path.endswith("/issues/10") and method == "PATCH":
+                if fail_reopen[0]:
+                    fail_reopen[0] = False
+                    raise sync.SyncError("temporary failure")
+                issue["state"] = "open"
+                return issue, {}
+            raise AssertionError(path)
+
+        args = ("https://sentry.io/api/0/organizations/acme/", "token", "123",
+                "https://api.github.com/repos/owner/repo", "token", [])
+        with mock.patch.object(sync, "request_json", side_effect=fake_request):
+            with self.assertRaises(sync.SyncError):
+                sync.sync(*args)
+            sync.sync(*args)
+            group["count"] = "4"
+            sync.sync(*args)
+        self.assertEqual(issue["state"], "open")
+        self.assertEqual(len(comments), 1)
+        self.assertNotIn("private@example.com", comments[0]["body"])
+
+    def test_closed_issue_is_not_reopened_without_regression(self):
+        group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
+                 "lastSeen": "2026-12-20T02:00:00Z", "project": {"id": "123"}, "status": "unresolved"}
+        issue = {"number": 10, "state": "closed", "body": sync.state_marker(group), "user": {"login": sync.BOT}}
+        def fake_request(url, token, method="GET", payload=None):
+            if urlparse(url).path.endswith("/organizations/acme/issues/"):
+                return [group], {}
+            if urlparse(url).path.endswith("/repos/owner/repo/issues"):
+                return [issue], {}
+            raise AssertionError("Unexpected request")
+        with mock.patch.object(sync, "request_json", side_effect=fake_request):
+            sync.sync("https://sentry.io/api/0/organizations/acme/", "token", "123",
+                      "https://api.github.com/repos/owner/repo", "token", [])
 
     def test_invalid_fields_are_rejected(self):
         for value in ["42 secret", "-1", "1\nextra", None]:

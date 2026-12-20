@@ -308,22 +308,23 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
         project = group.get("project") or {}
         if numeric(project.get("id")) != project_id:
             raise SyncError("Sentry returned an issue from an unexpected project")
-        marker = state_marker(group)
         issue = existing.get(group_id)
         if issue:
-            if group.get("status") == "resolved" and issue.get("state") == "open":
-                request_json(github_base + "/issues/" + numeric(issue["number"]), github_token,
-                             "PATCH", {"state": "closed"})
-            body = issue.get("body") or ""
-            known = marker in body and FORMAT_MARKER in body
-            number = numeric(issue["number"])
-            for comment in github_pages(github_base, github_token, "/issues/" + number + "/comments") if not known else []:
-                body = comment.get("body") or ""
-                if (comment.get("user") or {}).get("login") == BOT and marker in body and FORMAT_MARKER in body:
-                    known = True
-                    break
-            if known:
-                continue
+            issue_url = github_base + "/issues/" + numeric(issue["number"])
+            if group.get("status") in ("resolved", "resolvedInNextRelease") and issue.get("state") == "open":
+                request_json(issue_url, github_token, "PATCH", {"state": "closed", "state_reason": "completed"})
+            elif (group.get("status") == "unresolved" and group.get("substatus") == "regressed"
+                  and issue.get("state") == "closed"):
+                # Post before reopening so a retry can find the marker if reopening fails.
+                marker = "<!-- sentry-regression:{}:{} -->".format(group_id, timestamp(issue.get("closed_at")))
+                comments = github_pages(github_base, github_token, "/issues/" + numeric(issue["number"]) + "/comments")
+                if not any((comment.get("user") or {}).get("login") == BOT and marker in (comment.get("body") or "")
+                           for comment in comments):
+                    event, _ = request_json(sentry_base + "issues/" + group_id + "/events/latest/", sentry_token)
+                    body = "Sentry reports this issue has regressed.\n\n" + marker + "\n" + summary(group, event, sources)
+                    request_json(issue_url + "/comments", github_token, "POST", {"body": body})
+                request_json(issue_url, github_token, "PATCH", {"state": "open"})
+            continue
 
         if not labels_ready:
             labels = github_pages(github_base, github_token, "/labels")
@@ -333,23 +334,13 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
             labels_ready = True
         event, _ = request_json(sentry_base + "issues/" + group_id + "/events/latest/", sentry_token)
         body = summary(group, event, sources)
-        if issue:
-            if issue.get("title") in ("Sentry crash " + group_id, "Fatal Error: Unknown error", "Error: Unknown error"):
-                title = issue_title(group, event)
-                if title != issue.get("title"):
-                    request_json(github_base + "/issues/" + number, github_token, "PATCH", {"title": title})
-            if not any(isinstance(label, dict) and label.get("name", "").lower() == "sentry" for label in issue.get("labels", [])):
-                request_json(github_base + "/issues/" + number + "/labels", github_token, "POST", {"labels": ["sentry"]})
-            request_json(github_base + "/issues/" + numeric(issue["number"]) + "/comments", github_token,
-                         "POST", {"body": body})
-        else:
-            body = "Automatically reported from Sentry. Only allowlisted fields are published.\n\n" + body
-            created, _ = request_json(github_base + "/issues", github_token, "POST",
-                                      {"title": issue_title(group, event), "body": body, "labels": ["sentry"]})
-            existing[group_id] = created
-            if group.get("status") == "resolved" and created.get("state") == "open":
-                request_json(github_base + "/issues/" + numeric(created["number"]), github_token,
-                             "PATCH", {"state": "closed"})
+        body = "Automatically reported from Sentry. Only allowlisted fields are published.\n\n" + body
+        created, _ = request_json(github_base + "/issues", github_token, "POST",
+                                  {"title": issue_title(group, event), "body": body, "labels": ["sentry"]})
+        existing[group_id] = created
+        if group.get("status") in ("resolved", "resolvedInNextRelease") and created.get("state") == "open":
+            request_json(github_base + "/issues/" + numeric(created["number"]), github_token,
+                         "PATCH", {"state": "closed", "state_reason": "completed"})
 
 
 def main():
