@@ -311,6 +311,9 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
         marker = state_marker(group)
         issue = existing.get(group_id)
         if issue:
+            if group.get("status") == "resolved" and issue.get("state") == "open":
+                request_json(github_base + "/issues/" + numeric(issue["number"]), github_token,
+                             "PATCH", {"state": "closed"})
             body = issue.get("body") or ""
             known = marker in body and FORMAT_MARKER in body
             number = numeric(issue["number"])
@@ -344,6 +347,9 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
             created, _ = request_json(github_base + "/issues", github_token, "POST",
                                       {"title": issue_title(group, event), "body": body, "labels": ["sentry"]})
             existing[group_id] = created
+            if group.get("status") == "resolved" and created.get("state") == "open":
+                request_json(github_base + "/issues/" + numeric(created["number"]), github_token,
+                             "PATCH", {"state": "closed"})
 
 
 def main():

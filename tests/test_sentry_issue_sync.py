@@ -189,6 +189,31 @@ class SentryIssueSyncTests(unittest.TestCase):
         self.assertEqual(len(mutations), 3)
         self.assertIn(sync.FORMAT_MARKER, comments[0]["body"])
 
+    def test_only_resolved_sentry_groups_close_their_open_github_issues(self):
+        base = {"count": "1", "firstSeen": "2026-12-20T01:00:00Z",
+                "lastSeen": "2026-12-20T02:00:00Z", "project": {"id": "123"}}
+        groups = [dict(base, id="42", status="resolved"), dict(base, id="43", status="unresolved"),
+                  dict(base, id="44", status="resolved")]
+        issues = [{"number": int(g["id"]), "state": "closed" if g["id"] == "44" else "open",
+                   "body": sync.state_marker(g) + sync.FORMAT_MARKER, "user": {"login": sync.BOT}} for g in groups]
+        patches = []
+
+        def fake_request(url, token, method="GET", payload=None):
+            path = urlparse(url).path
+            if method == "PATCH":
+                patches.append((path, payload))
+                return {}, {}
+            if path.endswith("/organizations/acme/issues/"):
+                return groups, {}
+            if path.endswith("/repos/owner/repo/issues"):
+                return issues, {}
+            raise AssertionError(path)
+
+        with mock.patch.object(sync, "request_json", side_effect=fake_request):
+            sync.sync("https://sentry.io/api/0/organizations/acme/", "token", "123",
+                      "https://api.github.com/repos/owner/repo", "token", [])
+        self.assertEqual(patches, [("/repos/owner/repo/issues/42", {"state": "closed"})])
+
     def test_invalid_fields_are_rejected(self):
         for value in ["42 secret", "-1", "1\nextra", None]:
             with self.subTest(value=value), self.assertRaises(sync.SyncError):
