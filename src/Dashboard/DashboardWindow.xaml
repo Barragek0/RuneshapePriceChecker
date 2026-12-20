@@ -1,4 +1,4 @@
-﻿<Window x:Class="RuneshapePriceChecker.App.Dashboard.DashboardWindow"
+<Window x:Class="RuneshapePriceChecker.App.Dashboard.DashboardWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         WindowStyle="None"
@@ -1061,6 +1061,160 @@
                                             Click="BugReportCancel_Click"/>
                                 </StackPanel>
 
+                                <!-- Report details state -->
+                                <StackPanel x:Name="BugReportDetailsPanel"
+                                            Width="380"
+                                            MaxWidth="380"
+                                            VerticalAlignment="Center"
+                                            HorizontalAlignment="Center"
+                                            Visibility="Collapsed">
+                                    <TextBlock Text="Describe the bug"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               FontSize="16"
+                                               FontWeight="Bold"
+                                               Margin="0,0,0,20"/>
+                                    <TextBlock Text="Title (at least 10 characters)"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               FontSize="13"
+                                               Margin="0,0,0,6"/>
+                                    <Grid Margin="0,0,0,16">
+                                        <TextBox x:Name="BugReportTitleBox"
+                                                 AutomationProperties.Name="Bug report title"
+                                                 MaxLength="120"
+                                                 Height="38"
+                                                 Padding="0"
+                                                 VerticalContentAlignment="Center"
+                                                 TextChanged="BugReportDetails_TextChanged">
+                                            <TextBox.Style>
+                                                <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="TextBox">
+                                                                <Border Background="{TemplateBinding Background}"
+                                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="3">
+                                                                    <ScrollViewer x:Name="PART_ContentHost"
+                                                                                  Margin="9,0"
+                                                                                  Padding="0"
+                                                                                  VerticalAlignment="Center"/>
+                                                                </Border>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </TextBox.Style>
+                                        </TextBox>
+                                        <TextBlock Text="Briefly describe the problem"
+                                                   Foreground="{StaticResource TextSecondary}"
+                                                   FontSize="12"
+                                                   Margin="10,0"
+                                                   VerticalAlignment="Center"
+                                                   IsHitTestVisible="False">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=BugReportTitleBox}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                    <TextBlock Text="What happened? (at least 5 characters)"
+                                               Foreground="{StaticResource TextPrimary}"
+                                               FontSize="13"
+                                               Margin="0,0,0,6"/>
+                                    <Grid Margin="0,0,0,20">
+                                        <TextBox x:Name="BugReportDescriptionBox"
+                                                 AutomationProperties.Name="Bug report description"
+                                                 MaxLength="1000"
+                                                 Height="110"
+                                                 Padding="0"
+                                                 AcceptsReturn="True"
+                                                 TextWrapping="Wrap"
+                                                 VerticalScrollBarVisibility="Auto"
+                                                 TextChanged="BugReportDetails_TextChanged">
+                                            <TextBox.Style>
+                                                <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="TextBox">
+                                                                <Border Background="{TemplateBinding Background}"
+                                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="3">
+                                                                    <ScrollViewer x:Name="PART_ContentHost"
+                                                                                  Margin="9,8"
+                                                                                  Padding="0"
+                                                                                  VerticalAlignment="Stretch"/>
+                                                                </Border>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </TextBox.Style>
+                                        </TextBox>
+                                        <TextBlock Text="What did you do, what did you expect, and what happened instead?"
+                                                   Foreground="{StaticResource TextSecondary}"
+                                                   FontSize="12"
+                                                   Margin="10,9,14,0"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Top"
+                                                   IsHitTestVisible="False">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text, ElementName=BugReportDescriptionBox}" Value="">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="12"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Button Grid.Column="0"
+                                                Content="Cancel"
+                                                Height="36"
+                                                Background="#A8343D"
+                                                Foreground="White"
+                                                FontSize="13"
+                                                FontWeight="SemiBold"
+                                                BorderThickness="0"
+                                                Click="BugReportCancel_Click"/>
+                                        <Button x:Name="BugReportSubmitButton"
+                                                Grid.Column="2"
+                                                Content="Continue to GitHub"
+                                                Height="36"
+                                                Background="{StaticResource GreenBtnBrush}"
+                                                Foreground="White"
+                                                FontSize="13"
+                                                FontWeight="SemiBold"
+                                                BorderThickness="0"
+                                                IsEnabled="False"
+                                                Click="BugReportSubmit_Click">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                    <Style.Triggers>
+                                                        <Trigger Property="IsEnabled" Value="False">
+                                                            <Setter Property="Opacity" Value="0.35"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+
                                 <!-- Data collected state -->
                                 <StackPanel x:Name="BugReportDonePanel"
                                             VerticalAlignment="Center"
@@ -1073,7 +1227,7 @@
                                                FontWeight="Bold"
                                                TextAlignment="Center"
                                                Margin="0,0,0,8"/>
-                                    <TextBlock Text="A GitHub issue page has been opened in your browser. The folder containing your bug report data has also been opened."
+                                    <TextBlock Text="The GitHub issue page and the folder containing your selected ZIP have been opened."
                                                Foreground="{StaticResource TextSecondary}"
                                                FontSize="13"
                                                TextWrapping="Wrap"
@@ -1096,7 +1250,7 @@
                                         <Run x:Name="BugReportZipNameText"
                                              Text=""/>
                                     </TextBlock>
-                                    <TextBlock Text="Drag this .zip file from the folder into the GitHub issue to attach it. After you've finished, click Done to restore your settings."
+                                    <TextBlock Text="Drag the selected ZIP into the GitHub issue, wait for it to finish uploading, then submit the issue on GitHub. Click Done here to restore your settings."
                                                Foreground="{StaticResource TextSecondary}"
                                                FontSize="12"
                                                TextWrapping="Wrap"
@@ -1109,11 +1263,21 @@
                                                TextAlignment="Center"
                                                Margin="0,0,0,20">
                                         <Run Text="🔒 "/>
-                                        <Run Text="No personal information is collected. Only app logs, crash reports, system info, and debug images are included. "/>
+                                        <Run Text="The ZIP contains app logs, crash reports, system information, settings, and debug images. Review it before attaching it to a public issue. "/>
                                         <Run FontWeight="Bold"
                                              Text="Note:"/>
                                         <Run Text=" Your Windows profile username may appear in some debug log entries where it's needed to identify which user profile is being used."/>
                                     </TextBlock>
+                                    <Button Content="Open ZIP folder"
+                                            Width="160"
+                                            Height="30"
+                                            Margin="0,0,0,8"
+                                            Background="{StaticResource SurfaceAltBrush}"
+                                            Foreground="{StaticResource AccentBrush}"
+                                            BorderBrush="{StaticResource BorderBrush}"
+                                            BorderThickness="1"
+                                            FontSize="12"
+                                            Click="BugReportOpenFolder_Click"/>
                                     <Button x:Name="BugReportDoneButton"
                                             Width="160"
                                             Height="36"

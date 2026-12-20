@@ -522,6 +522,14 @@ function Invoke-PhaseA {
                 if ($continueBtn) {
                     Report-Result "A6b: Continue button" $true
                     Click-Button $proc "Continue" | Out-Null
+                    $title = Wait-ForUI $proc ([System.Windows.Automation.AutomationElement]::NameProperty) "Bug report title" 3000
+                    $description = Wait-ForUI $proc ([System.Windows.Automation.AutomationElement]::NameProperty) "Bug report description" 3000
+                    if ($title -and $description) {
+                        $title.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Test report")
+                        $description.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Test description")
+                        Click-Button $proc "Continue to GitHub" | Out-Null
+                    }
+                    else { Report-Result "A6: Report details" $false "Fields not found" }
                     # Wait for zip file to appear instead of UIA Done button
                     $zip = $null
                     $sw = [System.Diagnostics.Stopwatch]::StartNew()

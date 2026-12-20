@@ -201,7 +201,7 @@ public sealed class DashboardService(DashboardLogSink sink, DebugMetricsCollecto
         _ = (Window?.Dispatcher.InvokeAsync(() => Window.SetBugReportTrigger(trigger)));
     }
 
-    public void SetOnBugReportContinue(Action callback)
+    public void SetOnBugReportContinue(Action<string, string> callback)
     {
         _ = (Window?.Dispatcher.InvokeAsync(() => Window.SetOnBugReportContinue(callback)));
     }
@@ -221,9 +221,9 @@ public sealed class DashboardService(DashboardLogSink sink, DebugMetricsCollecto
         _ = (Window?.Dispatcher.InvokeAsync(Window.ShowBugReportPrompt));
     }
 
-    public void ShowBugReportDataCollected(int fileCount, string zipFileName)
+    public void ShowBugReportDataCollected(int fileCount, string zipFileName, Action openFolder)
     {
-        _ = (Window?.Dispatcher.InvokeAsync(() => Window.ShowBugReportDataCollected(fileCount, zipFileName)));
+        _ = (Window?.Dispatcher.InvokeAsync(() => Window.ShowBugReportDataCollected(fileCount, zipFileName, openFolder)));
     }
 
     public void HideBugReportAll()

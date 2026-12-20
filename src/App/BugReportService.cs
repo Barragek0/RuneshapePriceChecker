@@ -67,7 +67,7 @@ internal sealed class BugReportService(
         }
     }
 
-    private void OnBugReportContinue()
+    private void OnBugReportContinue(string title, string description)
     {
         try
         {
@@ -94,12 +94,12 @@ internal sealed class BugReportService(
 
             if (!IsTestMode)
             {
-                OpenUrl(BuildGitHubIssueUrl());
-                OpenFolderInExplorer(outputDir);
+                OpenUrl(BuildGitHubIssueUrl(title, description));
+                OpenFolderInExplorer(Path.Combine(outputDir, zipName));
             }
 
-            dashboard.ShowBugReportDataCollected(fileCount, zipName);
-            dashboard.SetStatus("Bug report data collected — GitHub issue opened", "green");
+            dashboard.ShowBugReportDataCollected(fileCount, zipName, () => OpenFolderInExplorer(Path.Combine(outputDir, zipName)));
+            dashboard.SetStatus("Bug report data collected — complete the issue on GitHub", "green");
         }
         catch (Exception ex)
         {
@@ -291,22 +291,16 @@ internal sealed class BugReportService(
         }
     }
 
-    private static string BuildGitHubIssueUrl()
+    internal static string BuildGitHubIssueUrl(string title, string description)
     {
-        var title = Uri.EscapeDataString("[BUG] Brief description of the issue");
+        if (!DashboardWindow.IsBugReportDetailsValid(title, description))
+            throw new ArgumentException("The title must contain at least 10 characters and the description at least 5 characters.");
 
-        var body = new StringBuilder();
-        body.AppendLine("**Describe the bug**");
-        body.AppendLine("A clear and concise description of the bug");
-        body.AppendLine();
-        body.AppendLine();
-        body.AppendLine("Drag and drop the .zip file the app gave you here");
-
-        var bodyEncoded = Uri.EscapeDataString(body.ToString());
-        return $"https://github.com/{GitHubRepo}/issues/new?title={title}&body={bodyEncoded}&assignees=Barragek0&labels=bug";
+        var body = "**Describe the bug**\n" + description.Trim() + "\n\n**Diagnostic report**\nAttach the ZIP file from the app here.";
+        return $"https://github.com/{GitHubRepo}/issues/new?title={Uri.EscapeDataString(title.Trim())}&body={Uri.EscapeDataString(body)}&assignees=Barragek0&labels=bug";
     }
 
-    private static void OpenFolderInExplorer(string directory)
+    private static void OpenFolderInExplorer(string zipPath)
     {
         try
         {
@@ -315,7 +309,7 @@ internal sealed class BugReportService(
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
-                    Arguments = $"\"{directory}\"",
+                    Arguments = $"/select,\"{zipPath}\"",
                     UseShellExecute = true
                 }
             };

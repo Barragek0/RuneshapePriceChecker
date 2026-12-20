@@ -130,7 +130,8 @@ public sealed partial class DashboardWindow : Window
     private DispatcherTimer? _setupPollTimer;
     private DispatcherTimer? _bugReportPollTimer;
     private Action? _onBugReportTrigger;
-    private Action? _onBugReportContinue;
+    private Action<string, string>? _onBugReportContinue;
+    private Action? _openBugReportFolder;
     private Action? _onBugReportDone;
     private Action? _onBugReportCancel;
     private string? _pendingLanguageAppTag;
@@ -676,7 +677,7 @@ public sealed partial class DashboardWindow : Window
         _onBugReportTrigger = trigger;
     }
 
-    public void SetOnBugReportContinue(Action callback)
+    public void SetOnBugReportContinue(Action<string, string> callback)
     {
         _onBugReportContinue = callback;
     }
@@ -697,6 +698,8 @@ public sealed partial class DashboardWindow : Window
         {
             _bugReportPending = true;
             BugReportContinueButton.IsEnabled = false;
+            BugReportTitleBox.Clear();
+            BugReportDescriptionBox.Clear();
             SavePreviousContentState();
             _settingsVisible = false;
             DisableActionButtons();
@@ -712,6 +715,8 @@ public sealed partial class DashboardWindow : Window
         {
             _bugReportPending = false;
             BugReportReproducePanel.Visibility = Visibility.Visible;
+            BugReportDetailsPanel.Visibility = Visibility.Collapsed;
+            _openBugReportFolder = null;
             BugReportDonePanel.Visibility = Visibility.Collapsed;
             StopBugReportPollTimer();
             RestorePreviousContentState();
@@ -772,11 +777,13 @@ public sealed partial class DashboardWindow : Window
         });
     }
 
-    public void ShowBugReportDataCollected(int fileCount, string zipFileName)
+    public void ShowBugReportDataCollected(int fileCount, string zipFileName, Action openFolder)
     {
         Dispatcher.Invoke(() =>
         {
             BugReportReproducePanel.Visibility = Visibility.Collapsed;
+            BugReportDetailsPanel.Visibility = Visibility.Collapsed;
+            _openBugReportFolder = openFolder;
             BugReportDonePanel.Visibility = Visibility.Visible;
             BugReportFileCountText.Text = $"{fileCount} file(s) collected";
             BugReportZipNameText.Text = zipFileName;
@@ -787,8 +794,28 @@ public sealed partial class DashboardWindow : Window
 
     private void BugReportContinue_Click(object sender, RoutedEventArgs e)
     {
-        _onBugReportContinue?.Invoke();
+        BugReportReproducePanel.Visibility = Visibility.Collapsed;
+        BugReportDetailsPanel.Visibility = Visibility.Visible;
+        StopBugReportPollTimer();
+        BugReportTitleBox.Focus();
     }
+
+    internal static bool IsBugReportDetailsValid(string? title, string? description) =>
+        title?.Trim().Length >= 10 && description?.Trim().Length >= 5;
+
+    private void BugReportDetails_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (BugReportSubmitButton is null || BugReportTitleBox is null || BugReportDescriptionBox is null) return;
+        BugReportSubmitButton.IsEnabled = IsBugReportDetailsValid(BugReportTitleBox.Text, BugReportDescriptionBox.Text);
+    }
+
+    private void BugReportSubmit_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBugReportDetailsValid(BugReportTitleBox.Text, BugReportDescriptionBox.Text))
+            _onBugReportContinue?.Invoke(BugReportTitleBox.Text, BugReportDescriptionBox.Text);
+    }
+
+    private void BugReportOpenFolder_Click(object sender, RoutedEventArgs e) => _openBugReportFolder?.Invoke();
 
     private void BugReportDone_Click(object sender, RoutedEventArgs e)
     {
