@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
   pull_request:
     branches: [main, master]
 
@@ -17,4 +16,12 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - run: dotnet publish RuneshapePriceChecker.csproj -c Release
+      - name: Publish and test
+        run: dotnet publish RuneshapePriceChecker.csproj -c Release
+
+      - name: Upload published executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: RuneshapePriceChecker-windows
+          path: obj/Release/publish/RuneshapePriceChecker.exe
+          if-no-files-found: error

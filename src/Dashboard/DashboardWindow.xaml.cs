@@ -1055,8 +1055,7 @@ public sealed partial class DashboardWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
-            var label = "Updating";
-            UpdateProgressText.Text = $"{label} {Math.Clamp(percent, 0, 100)}%";
+            UpdateProgressText.Text = $"{Math.Clamp(percent, 0, 100)}%";
         });
     }
 
