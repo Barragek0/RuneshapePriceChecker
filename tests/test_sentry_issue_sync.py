@@ -71,6 +71,32 @@ class SentryIssueSyncTests(unittest.TestCase):
         self.assertEqual(types, set())
         self.assertEqual(frames, [])
 
+    def test_title_extracts_safe_native_status_from_exception_value(self):
+        group = {"title": "RtlReportFatalFailure", "level": "fatal"}
+        event = {"entries": [{"type": "exception", "data": {"values": [{
+            "type": "Fatal Error", "value": "STATUS_HEAP_CORRUPTION / 0x7ff99e7a2f75 C:/Users/Alice/private@example.com"
+        }]}}]}
+        title = sync.issue_title(group, event)
+        self.assertEqual(title, "Fatal Error: STATUS_HEAP_CORRUPTION / 0x7ff99e7a2f75")
+        self.assertNotIn("Alice", title)
+        self.assertNotIn("example.com", title)
+
+    def test_additional_fields_only_publish_known_safe_values(self):
+        event = {"contexts": {"device": {"arch": "x86_64", "name": "Alice PC"},
+                              "os": {"kernel_version": "10.0.26100.10248"},
+                              "runtime": {"name": ".NET", "version": "8.0.27"}},
+                 "tags": [{"key": "ocr.backend", "value": "windows"},
+                          {"key": "ocr.capture_mode", "value": "printwindow"},
+                          {"key": "ocr.language", "value": "eng"},
+                          {"key": "mechanism", "value": "minidump"},
+                          {"key": "user.email", "value": "alice@example.com"},
+                          {"key": "environment", "value": "alice@example.com"}]}
+        fields = "\n".join(sync.additional_fields(event))
+        for expected in ("x86_64", "10.0.26100.10248", ".NET 8.0.27", "windows", "printwindow", "eng", "minidump"):
+            self.assertIn(expected, fields)
+        self.assertNotIn("Alice", fields)
+        self.assertNotIn("example.com", fields)
+
     def test_group_is_created_once_and_updated_once_per_changed_state(self):
         group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
                  "lastSeen": "2026-12-20T02:00:00Z", "project": {"id": "123"}}

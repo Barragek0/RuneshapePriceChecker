@@ -26,10 +26,11 @@ SAFE_TYPES = {
     "EXCEPTION_ACCESS_VIOLATION", "EXCEPTION_ACCESS_VIOLATION_READ",
     "EXCEPTION_ACCESS_VIOLATION_WRITE", "EXCEPTION_STACK_OVERFLOW",
 }
-FORMAT_MARKER = "<!-- sentry-sync-format:2 -->"
+FORMAT_MARKER = "<!-- sentry-sync-format:3 -->"
 SAFE_MODULES = {"ntdll.dll", "kernel32.dll", "kernelbase.dll", "ucrtbase.dll",
                 "coreclr.dll", "clr.dll", "runeshapepricechecker.exe"}
-SAFE_SYMBOLS = {"RtlFreeHeap", "RtlAllocateHeap", "RtlReportCriticalFailure", "RtlRaiseException",
+SAFE_SYMBOLS = {"RtlFreeHeap", "RtlAllocateHeap", "RtlReportFatalFailure", "RtlReportCriticalFailure",
+                "RtlpHeapHandleError", "RtlpHpHeapHandleError", "LocalFree", "RtlRaiseException",
                 "RtlUserThreadStart", "BaseThreadInitThunk", "RaiseException", "UnhandledExceptionFilter",
                 "KiUserExceptionDispatcher", "NtTerminateProcess", "abort", "free", "malloc"}
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{4,16}\Z")
@@ -200,16 +201,64 @@ def event_fields(event):
     return version, " ".join(os_parts) or None, handled
 
 
+def additional_fields(event):
+    if not isinstance(event, dict):
+        return []
+    fields = []
+    contexts = event.get("contexts") or {}
+    if isinstance(contexts, dict):
+        device = contexts.get("device") or {}
+        arch = device.get("arch") if isinstance(device, dict) else None
+        if arch in ("x86", "x86_64", "amd64", "arm", "arm64"):
+            fields.append("Architecture: " + arch)
+        os_context = contexts.get("os") or {}
+        kernel = os_context.get("kernel_version") if isinstance(os_context, dict) else None
+        if isinstance(kernel, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){1,4}", kernel):
+            fields.append("OS kernel version: " + kernel)
+        runtime = contexts.get("runtime") or {}
+        if isinstance(runtime, dict) and runtime.get("name") in (".NET", ".NET Core"):
+            version = runtime.get("version")
+            if isinstance(version, str) and VERSION.fullmatch(version):
+                fields.append("Runtime: " + runtime["name"] + " " + version)
+    allowed_tags = {
+        "ocr.backend": ("OCR backend", {"windows", "tesseract"}),
+        "ocr.capture_mode": ("OCR capture mode", {"printwindow", "desktop"}),
+        "ocr.language": ("OCR language", {"eng", "fra", "deu", "spa", "por", "rus", "tha", "chi_tra", "kor", "jpn"}),
+        "mechanism": ("Crash mechanism", {"minidump", "generic"}),
+        "environment": ("Environment", {"production", "development", "staging"}),
+        "level": ("Severity", {"fatal", "error", "warning", "info", "debug"}),
+    }
+    for tag in event.get("tags", []):
+        if isinstance(tag, dict) and tag.get("key") in allowed_tags:
+            label, allowed = allowed_tags[tag["key"]]
+            value = tag.get("value")
+            if isinstance(value, str) and value in allowed:
+                fields.append(label + ": " + value)
+    return fields
+
+
 def issue_title(group, event):
     types, _ = public_crash_details(event, [])
-    title = group.get("title")
-    if isinstance(title, str):
-        types.update(name for name in SAFE_TYPES if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", title))
+    texts = [group.get("title")]
+    if isinstance(event, dict):
+        texts.append(event.get("title"))
+        metadata = event.get("metadata")
+        if isinstance(metadata, dict):
+            texts.extend([metadata.get("type"), metadata.get("value")])
+        for entry in event.get("entries", []):
+            if isinstance(entry, dict) and entry.get("type") == "exception":
+                data = entry.get("data") or {}
+                for exception in data.get("values", []):
+                    if isinstance(exception, dict):
+                        texts.extend([exception.get("type"), exception.get("value")])
+    texts = [text for text in texts if isinstance(text, str) and len(text) <= 4096]
+    for text in texts:
+        types.update(name for name in SAFE_TYPES if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text))
     name = sorted(types)[0] if types else "Unknown error"
     level = (event or {}).get("level") if isinstance(event, dict) else None
     prefix = "Fatal Error" if level == "fatal" or group.get("level") == "fatal" else "Error"
     # Extract only a structured hexadecimal address; never copy the free-form title.
-    address = re.search(r"(?<![A-Za-z0-9])0x[0-9a-fA-F]{4,16}(?![A-Za-z0-9])", title) if isinstance(title, str) else None
+    address = next((match for text in texts if (match := re.search(r"(?<![A-Za-z0-9])0x[0-9a-fA-F]{4,16}(?![A-Za-z0-9])", text))), None)
     return prefix + ": " + name + (" / " + address.group(0) if address else "")
 
 
@@ -233,6 +282,7 @@ def summary(issue, event, sources):
         lines.append("Version: " + version)
     if os_version:
         lines.append("OS: " + os_version)
+    lines.extend(additional_fields(event))
     if types:
         lines.append("Exception type: " + ", ".join("`" + value + "`" for value in sorted(types)))
     if frames:
@@ -281,8 +331,10 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
         event, _ = request_json(sentry_base + "issues/" + group_id + "/events/latest/", sentry_token)
         body = summary(group, event, sources)
         if issue:
-            if issue.get("title") == "Sentry crash " + group_id:
-                request_json(github_base + "/issues/" + number, github_token, "PATCH", {"title": issue_title(group, event)})
+            if issue.get("title") in ("Sentry crash " + group_id, "Fatal Error: Unknown error", "Error: Unknown error"):
+                title = issue_title(group, event)
+                if title != issue.get("title"):
+                    request_json(github_base + "/issues/" + number, github_token, "PATCH", {"title": title})
             if not any(isinstance(label, dict) and label.get("name", "").lower() == "sentry" for label in issue.get("labels", [])):
                 request_json(github_base + "/issues/" + number + "/labels", github_token, "POST", {"labels": ["sentry"]})
             request_json(github_base + "/issues/" + numeric(issue["number"]) + "/comments", github_token,
