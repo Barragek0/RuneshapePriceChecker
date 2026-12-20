@@ -110,10 +110,11 @@ internal static class NativeMethods
     public static string GetWindowTitle(IntPtr windowHandle)
     {
         if (windowHandle == IntPtr.Zero) return string.Empty;
-        var buffer = Marshal.AllocHGlobal(1024);
+        const int maxTitleCharacters = 1024;
+        var buffer = Marshal.AllocHGlobal(maxTitleCharacters * sizeof(char));
         try
         {
-            var len = GetWindowText(windowHandle, buffer, 1024);
+            var len = GetWindowText(windowHandle, buffer, maxTitleCharacters);
             return len > 0 ? Marshal.PtrToStringUni(buffer, len) : string.Empty;
         }
         finally
