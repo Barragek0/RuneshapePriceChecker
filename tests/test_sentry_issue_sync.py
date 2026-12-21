@@ -36,6 +36,97 @@ class SentryIssueSyncTests(unittest.TestCase):
         self.assertIn("System.NullReferenceException", result)
         self.assertIn("src/Program.cs:19", result)
 
+    def test_symbolicated_managed_frame_cannot_publish_private_frame_data(self):
+        secret = "Alice-private-token@example.com"
+        group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
+                 "lastSeen": "2026-12-20T02:00:00Z", "title": secret}
+        event = {"message": secret, "user": {"email": secret}, "entries": [{"type": "exception",
+                 "data": {"values": [{"type": "System.InvalidOperationException", "value": secret,
+                 "stacktrace": {"frames": [{"filename": "C:/Users/Alice/work/src/Program.cs",
+                 "abs_path": secret, "function": secret, "context_line": secret,
+                 "pre_context": [secret], "post_context": [secret], "vars": {"password": secret},
+                 "lineNo": 42}]}}]}}]}
+        result = sync.issue_title(group, event) + "\n" + sync.summary(group, event, ["src/Program.cs"])
+        self.assertIn("src/Program.cs:42", result)
+        for forbidden in (secret, "Alice", "password", "context_line"):
+            self.assertNotIn(forbidden, result)
+
+    def test_log_excerpt_excludes_private_text_and_non_error_entries(self):
+        log = ("10:00:00.000 [Information] App: private info\n"
+               "10:00:01.000 [Error] App: Failed to reload settings: Alice@example.com token\n"
+               "System.InvalidOperationException: C:/Users/Alice/secret\n"
+               " at Private.Method() in C:/Users/Alice/work/src/Program.cs:line 42\n"
+               "10:00:02.000 [Warning] App: skip private warning\n"
+               "10:00:03.000 [Error] App: an unknown Alice@example.com message\n")
+        lines = sync.safe_error_excerpt(log, ["src/Program.cs"])
+        rendered = "\n".join(lines)
+        self.assertIn("[Error] Failed to reload settings", rendered)
+        self.assertIn("System.InvalidOperationException", rendered)
+        self.assertIn("src/Program.cs:42", rendered)
+        self.assertIn("[message omitted]", rendered)
+        for value in ("Alice", "example.com", "token", "private info", "private warning", "Private.Method"):
+            self.assertNotIn(value, rendered)
+
+    def test_log_attachment_is_bounded_and_only_safe_excerpt_is_returned(self):
+        from io import BytesIO
+        class Response(BytesIO):
+            pass
+        response = Response(b"10:00:00.000 [Error] App: Failed to reload settings: secret\n")
+        opener = mock.Mock()
+        opener.open.return_value = response
+        event = {"eventID": "a" * 32}
+        attachments = [{"id": "3", "name": "20261220-abc-log.txt", "size": 100}]
+        with mock.patch.object(sync, "request_json", return_value=(attachments, {})), \
+             mock.patch.object(sync.urllib.request, "build_opener", return_value=opener):
+            lines = sync.fetch_error_excerpt("https://sentry.io/api/0/organizations/acme/", "token", "123", event, [])
+        self.assertEqual(lines, ["10:00:00.000 [Error] Failed to reload settings"])
+        self.assertNotIn("secret", str(lines))
+
+    def test_attachment_redirect_does_not_send_sentry_token_to_storage(self):
+        import io
+        from urllib.error import HTTPError
+        redirect = HTTPError("https://sentry.io/path", 302, "Found",
+                             {"Location": "https://bucket.s3.amazonaws.com/file?signature=test"}, None)
+        response = io.BytesIO(b"10:00:00.000 [Error] App: Failed to reload settings: private\n")
+        opener = mock.Mock()
+        opener.open.side_effect = [redirect, response]
+        event = {"eventID": "b" * 32}
+        attachments = [{"id": "4", "name": "abc-log.txt", "size": 100}]
+        with mock.patch.object(sync, "request_json", return_value=(attachments, {})), \
+             mock.patch.object(sync.urllib.request, "build_opener", return_value=opener):
+            result = sync.fetch_error_excerpt("https://sentry.io/api/0/organizations/acme/", "secret", "123", event, [])
+        self.assertEqual(result, ["10:00:00.000 [Error] Failed to reload settings"])
+        first = opener.open.call_args_list[0].args[0]
+        second = opener.open.call_args_list[1].args[0]
+        self.assertEqual(first.get_header("Authorization"), "Bearer secret")
+        self.assertIsNone(second.get_header("Authorization"))
+
+    def test_untrusted_attachment_redirect_is_ignored(self):
+        from urllib.error import HTTPError
+        redirect = HTTPError("https://sentry.io/path", 302, "Found", {"Location": "https://evil.example/path"}, None)
+        opener = mock.Mock()
+        opener.open.side_effect = redirect
+        with mock.patch.object(sync, "request_json", return_value=([{"id": "4", "name": "abc-log.txt", "size": 10}], {})), \
+             mock.patch.object(sync.urllib.request, "build_opener", return_value=opener):
+            result = sync.fetch_error_excerpt("https://sentry.io/api/0/organizations/acme/", "secret", "123", {"eventID": "b" * 32}, [])
+        self.assertEqual(result, [])
+        self.assertEqual(opener.open.call_count, 1)
+
+    def test_managed_absolute_path_is_reduced_to_tracked_relative_path(self):
+        event = {"entries": [{"type": "exception", "data": {"values": [{
+            "type": "System.InvalidOperationException", "stacktrace": {"frames": [{
+                "filename": "Program.cs", "absPath": "C:/Users/Alice/work/src/Program.cs", "lineNo": 17,
+                "function": "alice@example.com"}]}}]}}]}
+        _, frames = sync.public_crash_details(event, ["src/Program.cs"])
+        self.assertEqual(frames, ["src/Program.cs:17"])
+        self.assertNotIn("Alice", str(frames))
+
+    def test_conflicting_managed_paths_are_omitted(self):
+        event = {"entries": [{"type": "exception", "data": {"values": [{
+            "stacktrace": {"frames": [{"filename": "src/One.cs", "absPath": "C:/Users/Alice/src/Two.cs", "lineNo": 2}]}}]}}]}
+        _, frames = sync.public_crash_details(event, ["src/One.cs", "src/Two.cs"])
+        self.assertEqual(frames, [])
+
     def test_native_crash_details_are_useful_and_exclude_private_values(self):
         event = {
             "level": "fatal", "release": {"version": "runeshape-price-checker@1.1.0.0"},

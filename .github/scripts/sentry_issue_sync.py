@@ -146,14 +146,18 @@ def public_crash_details(event, sources):
             for frame in stack.get("frames", []):
                 if not isinstance(frame, dict):
                     continue
-                filename = frame.get("filename")
                 line = frame.get("lineNo")
                 parts = []
-                if isinstance(filename, str) and len(filename) <= 4096 and type(line) is int and 1 <= line <= 10000000:
-                    normalized = filename.replace("\\", "/").lower()
-                    matches = [path for path in sources if normalized == path.lower() or normalized.endswith("/" + path.lower())]
+                if type(line) is int and 1 <= line <= 10000000:
+                    matches = set()
+                    for filename in (frame.get("filename"), frame.get("absPath"), frame.get("abs_path")):
+                        if not isinstance(filename, str) or len(filename) > 4096:
+                            continue
+                        normalized = filename.replace("\\", "/").lower()
+                        matches.update(path for path in sources if normalized == path.lower()
+                                       or normalized.endswith("/" + path.lower()))
                     if len(matches) == 1:
-                        parts.append(matches[0] + ":" + str(line))
+                        parts.append(next(iter(matches)) + ":" + str(line))
                 package = frame.get("package") or frame.get("module") or ""
                 module = package.replace("\\", "/").rsplit("/", 1)[-1].lower() if isinstance(package, str) else ""
                 if module in SAFE_MODULES:
@@ -237,6 +241,90 @@ def additional_fields(event):
     return fields
 
 
+def safe_error_excerpt(log_text, sources):
+    """Retain recent error boundaries, known messages, and tracked source locations only."""
+    if not isinstance(log_text, str):
+        return []
+    headers = re.compile(r"^(\d{2}:\d{2}:\d{2}\.\d{3}) \[(Error|Critical)\] ([^:\r\n]+): (.*)$")
+    next_record = re.compile(r"^\d{2}:\d{2}:\d{2}\.\d{3} \[[A-Za-z]+\] ")
+    known_messages = ("Failed to reload settings", "Failed to render overlay snapshot",
+                      "OCR snapshot read failed", "Automatic crash reporting initialization failed")
+    blocks = []
+    current = None
+    for line in log_text.splitlines():
+        match = headers.match(line)
+        if match:
+            message = next((value for value in known_messages if match.group(4).startswith(value + ":")
+                            or match.group(4) == value), "[message omitted]")
+            current = [match.group(1) + " [" + match.group(2) + "] " + message]
+            blocks.append(current)
+        elif next_record.match(line):
+            current = None
+        elif current is not None and len(current) < 12:
+            for exception_type in sorted(SAFE_TYPES):
+                if re.search(r"(?<![A-Za-z0-9_])" + re.escape(exception_type) + r"(?![A-Za-z0-9_])", line):
+                    if exception_type not in current:
+                        current.append(exception_type)
+            location = re.search(r" in (.+):line ([0-9]{1,7})\s*$", line)
+            if location:
+                path = location.group(1).replace("\\", "/").lower()
+                matches = [source for source in sources if path == source.lower() or path.endswith("/" + source.lower())]
+                if len(matches) == 1 and int(location.group(2)) > 0:
+                    frame = matches[0] + ":" + location.group(2)
+                    if frame not in current:
+                        current.append(frame)
+    return [line for block in blocks[-3:] for line in block]
+
+
+def fetch_error_excerpt(sentry_base, token, project_id, event, sources):
+    """Fetch only the current log; optional attachment failures never block issue creation."""
+    event_id = event.get("eventID") if isinstance(event, dict) else None
+    match = re.fullmatch(r"https://sentry\.io/api/0/organizations/([A-Za-z0-9_-]+)/", sentry_base)
+    if not match or not isinstance(event_id, str) or not re.fullmatch(r"[a-fA-F0-9]{32}", event_id):
+        return []
+    root = "https://sentry.io/api/0/projects/{}/{}/events/{}/attachments/".format(
+        match.group(1), numeric(project_id), event_id)
+    try:
+        attachments, _ = request_json(root, token)
+        if not isinstance(attachments, list):
+            return []
+        for attachment in attachments:
+            if not isinstance(attachment, dict):
+                continue
+            name = attachment.get("name")
+            size = attachment.get("size")
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+-log\.txt", name):
+                continue
+            if type(size) is not int or not 0 <= size <= 5 * 1024 * 1024:
+                continue
+            url = root + numeric(attachment.get("id")) + "/?download=1"
+            request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token,
+                                                          "User-Agent": "RuneshapePriceChecker-Sentry-Sync"})
+            # Do not forward the bearer token to redirected storage hosts.
+            try:
+                response = urllib.request.build_opener(NoRedirect()).open(request, timeout=30)
+            except urllib.error.HTTPError as error:
+                if error.code not in (301, 302, 303, 307, 308):
+                    raise
+                target = error.headers.get("Location", "")
+                parsed = urllib.parse.urlsplit(target)
+                host = (parsed.hostname or "").lower()
+                if parsed.scheme != "https" or parsed.username or parsed.password or not (
+                    host.endswith(".sentry.io") or host.endswith(".amazonaws.com") or host.endswith(".googleapis.com")
+                ):
+                    return []
+                response = urllib.request.build_opener(NoRedirect()).open(
+                    urllib.request.Request(target, headers={"User-Agent": "RuneshapePriceChecker-Sentry-Sync"}), timeout=30)
+            with response:
+                content = response.read(5 * 1024 * 1024 + 1)
+            if len(content) > 5 * 1024 * 1024:
+                return []
+            return safe_error_excerpt(content.decode("utf-8", errors="replace"), sources)
+    except (SyncError, urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return []
+    return []
+
+
 def issue_title(group, event):
     types, _ = public_crash_details(event, [])
     texts = [group.get("title")]
@@ -266,7 +354,7 @@ def state_marker(issue):
     return "<!-- sentry-sync:{}:{}:{} -->".format(numeric(issue["id"]), numeric(issue["count"]), timestamp(issue["lastSeen"]))
 
 
-def summary(issue, event, sources):
+def summary(issue, event, sources, error_excerpt=()):
     issue_id = numeric(issue["id"])
     count = numeric(issue["count"])
     first_seen = timestamp(issue["firstSeen"])
@@ -287,6 +375,8 @@ def summary(issue, event, sources):
         lines.append("Exception type: " + ", ".join("`" + value + "`" for value in sorted(types)))
     if frames:
         lines.extend(["", "Stack trace:", "```text", *frames, "```"])
+    if error_excerpt:
+        lines.extend(["", "Recent log errors (unrelated errors may appear; unapproved details omitted):", "```text", *error_excerpt, "```"])
     return "\n".join(lines)
 
 
@@ -321,7 +411,7 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
                 if not any((comment.get("user") or {}).get("login") == BOT and marker in (comment.get("body") or "")
                            for comment in comments):
                     event, _ = request_json(sentry_base + "issues/" + group_id + "/events/latest/", sentry_token)
-                    body = "Sentry reports this issue has regressed.\n\n" + marker + "\n" + summary(group, event, sources)
+                    body = "Sentry reports this issue has regressed.\n\n" + marker + "\n" + summary(group, event, sources, fetch_error_excerpt(sentry_base, sentry_token, project_id, event, sources))
                     request_json(issue_url + "/comments", github_token, "POST", {"body": body})
                 request_json(issue_url, github_token, "PATCH", {"state": "open"})
             continue
@@ -333,7 +423,7 @@ def sync(sentry_base, sentry_token, project_id, github_base, github_token, sourc
                              {"name": "sentry", "color": "6e40c9", "description": "Reports synchronized from Sentry"})
             labels_ready = True
         event, _ = request_json(sentry_base + "issues/" + group_id + "/events/latest/", sentry_token)
-        body = summary(group, event, sources)
+        body = summary(group, event, sources, fetch_error_excerpt(sentry_base, sentry_token, project_id, event, sources))
         body = "Automatically reported from Sentry. Only allowlisted fields are published.\n\n" + body
         created, _ = request_json(github_base + "/issues", github_token, "POST",
                                   {"title": issue_title(group, event), "body": body, "labels": ["sentry"]})
