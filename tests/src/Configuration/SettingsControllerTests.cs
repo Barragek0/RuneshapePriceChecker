@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using RuneshapePriceChecker.Configuration;
@@ -74,6 +74,30 @@ public class SettingsControllerTests : IDisposable
         var config = BuildConfig(_configPath);
         using var loggerFactory3 = new LoggerFactory();
         using var controller = new SettingsController(config, loggerFactory3.CreateLogger<SettingsController>());
+    }
+
+    [Fact]
+    public async Task StopAsync_PreventsQueuedReloads()
+    {
+        var provider = new CountingConfigurationProvider();
+        using var config = new ConfigurationRoot([provider]);
+        using var loggerFactory = new LoggerFactory();
+        using var controller = new SettingsController(config, loggerFactory.CreateLogger<SettingsController>());
+        var refresh = typeof(SettingsController).GetMethod("RefreshConfiguration",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        refresh.Invoke(controller, null);
+        var beforeStop = provider.LoadCount;
+        Assert.True(beforeStop > 0);
+
+        await controller.StopAsync(CancellationToken.None);
+        refresh.Invoke(controller, null);
+        Assert.Equal(beforeStop, provider.LoadCount);
+    }
+
+    private sealed class CountingConfigurationProvider : ConfigurationProvider
+    {
+        public int LoadCount { get; private set; }
+        public override void Load() => LoadCount++;
     }
 
     [Fact]

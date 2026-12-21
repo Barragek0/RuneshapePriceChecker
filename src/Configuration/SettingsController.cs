@@ -10,6 +10,8 @@ public sealed class SettingsController(
     ILogger<SettingsController> logger) : BackgroundService
 {
     private const string SettingsFileName = "appsettings.json";
+    private readonly object _reloadLock = new();
+    private bool _stopping;
     private FileSystemWatcher? _watcher;
     private DateTime _lastReloadUtc = DateTime.MinValue;
 
@@ -46,11 +48,19 @@ public sealed class SettingsController(
             logger.LogWarning("Settings file not found; file watching disabled.");
         }
 
-        _ = stoppingToken.Register(() => _watcher?.Dispose());
         return Task.CompletedTask;
     }
 
     private void RefreshConfiguration()
+    {
+        lock (_reloadLock)
+        {
+            if (_stopping) return;
+            ReloadConfiguration();
+        }
+    }
+
+    private void ReloadConfiguration()
     {
         if (configuration is not IConfigurationRoot root)
         {
@@ -82,10 +92,25 @@ public sealed class SettingsController(
         logger.LogInformation("Settings reloaded successfully.");
     }
 
+    public override Task StopAsync(CancellationToken cancellationToken)
+    {
+        StopWatching();
+        return base.StopAsync(cancellationToken);
+    }
+
     public override void Dispose()
     {
-        _watcher?.Dispose();
+        StopWatching();
         base.Dispose();
+    }
+
+    private void StopWatching()
+    {
+        lock (_reloadLock)
+        {
+            _stopping = true;
+        }
+        _watcher?.Dispose();
     }
 
     private static string? ResolveSettingsPath()

@@ -348,10 +348,10 @@ _ = host.Services.GetRequiredService<IOptionsMonitor<AppOptions>>()
 if (!args.Contains("--watchdog"))
 {
     var appOptionsMon = host.Services.GetRequiredService<IOptionsMonitor<AppOptions>>();
+    var changeLogger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("AutoRestart");
     _ = appOptionsMon.OnChange(opts =>
     {
-        var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("AutoRestart");
-        logger.LogTrace("AutoRestart: OnChange fired, AutoRestartOnCrash={Enabled}", opts.AutoRestartOnCrash);
+        changeLogger.LogTrace("AutoRestart: OnChange fired, AutoRestartOnCrash={Enabled}", opts.AutoRestartOnCrash);
         if (opts.AutoRestartOnCrash)
             AutoRestartHelper.StartWatchdog();
         else

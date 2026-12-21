@@ -410,6 +410,10 @@ public sealed class LeaguePricingWorker(
                 _lastRenderedAppOptions = currentAppOptions;
                 logger.LogTrace("Worker: Render complete");
             }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to render overlay snapshot: {Context}", ErrorContext.FromException(ex));
