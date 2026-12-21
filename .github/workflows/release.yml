@@ -1,0 +1,261 @@
+name: Publish draft release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prepare-draft-release
+  cancel-in-progress: false
+
+jobs:
+  build-test-release:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify release workflow
+        run: node tests/release-workflow.test.cjs
+
+      - name: Find draft and resolve its target
+        id: draft
+        uses: actions/github-script@v7
+        with:
+          debug: false
+          script: |
+            const { owner, repo } = context.repo;
+            const safeCall = async (operation, call) => {
+              try { return await call(); }
+              catch (error) {
+                const status = Number.isInteger(error?.status) ? error.status : undefined;
+                const clean = new Error(`${operation} failed${status === undefined ? '' : ` (HTTP ${status})`}.`);
+                clean.status = status;
+                throw clean;
+              }
+            };
+            const releases = await safeCall('Listing releases', () => github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 }));
+            const drafts = releases.filter(release => release.draft);
+            if (drafts.length !== 1) throw new Error('Create exactly one draft release before running this workflow.');
+            const draft = drafts[0];
+            const match = /^(?:v|V)?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(draft.tag_name || '');
+            if (!match || match.slice(1, 4).some(part => Number(part) > 65534 || String(Number(part)) !== part) ||
+                (match[4] && match[4].split('.').some(part => /^\d+$/.test(part) && part.length > 1 && part[0] === '0'))) {
+              throw new Error('The draft tag must be a valid three-part version, such as v1.2.3 or v1.2.3-beta.1.');
+            }
+            if (match[4] && !draft.prerelease) throw new Error('A tag with a prerelease suffix requires the prerelease option.');
+            if (!draft.target_commitish) throw new Error('The draft must specify a target branch or commit.');
+            let tagObject;
+            try {
+              ({ data: { object: tagObject } } = await safeCall('Reading tag', () => github.rest.git.getRef({ owner, repo, ref: `tags/${draft.tag_name}` })));
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            for (let depth = 0; tagObject?.type === 'tag'; depth++) {
+              if (depth >= 8) throw new Error('Too many nested annotated tags.');
+              ({ data: { object: tagObject } } = await safeCall('Reading annotated tag', () => github.rest.git.getTag({ owner, repo, tag_sha: tagObject.sha })));
+            }
+            if (tagObject && tagObject.type !== 'commit') throw new Error('The release tag does not point to a commit.');
+            const { data: commit } = await safeCall('Reading target commit', () => github.rest.repos.getCommit({ owner, repo, ref: tagObject ? tagObject.sha : draft.target_commitish }));
+            if (!/^[0-9a-f]{40}$/i.test(commit.sha)) throw new Error('Could not resolve the draft target to a commit.');
+            core.setOutput('id', String(draft.id));
+            core.setOutput('tag', draft.tag_name);
+            const numericVersion = match.slice(1, 4).join('.');
+            core.setOutput('version', numericVersion + (match[4] ? `-${match[4]}` : ''));
+            core.setOutput('numeric_version', numericVersion);
+            core.setOutput('prerelease', String(!!draft.prerelease));
+            core.setOutput('target', draft.target_commitish);
+            core.setOutput('sha', commit.sha);
+
+      - name: Checkout draft target
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.draft.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Check release prerequisites
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Inno Setup 6 is required to build the installer.' }
+
+      - name: Test native crash reporting and application
+        shell: pwsh
+        run: |
+          dotnet test 'tests/Tests.csproj' -c Debug -m:1 --disable-build-servers --verbosity minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p 'test_sentry_issue_sync.py' -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish, test, and package release
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.draft.outputs.version }}
+          RELEASE_NUMERIC_VERSION: ${{ steps.draft.outputs.numeric_version }}
+          SentryDsn: ${{ secrets.SENTRY_DSN }}
+        run: |
+          try {
+            # The executable embeds the public ingest DSN. Reject passwords, queries and non-Sentry hosts before building.
+            if ($env:SentryDsn -cnotmatch '\Ahttps://[0-9a-fA-F]{32}@(?:[A-Za-z0-9-]+\.)*sentry\.io/[0-9]+\z') {
+              throw 'SENTRY_DSN must be a public HTTPS Sentry DSN with no private key.'
+            }
+            try {
+              $PSNativeCommandUseErrorActionPreference = $false
+              dotnet publish 'RuneshapePriceChecker.csproj' -c Release "-p:Version=$env:RELEASE_VERSION" -m:1 --disable-build-servers --verbosity minimal *> $null
+              if ($LASTEXITCODE -ne 0) { throw 'Publish command failed.' }
+            } catch { throw 'Release build, tests, or packaging failed. Inspect a local publish using a synthetic DSN.' }
+          }
+          finally { Remove-Item Env:SentryDsn -ErrorAction SilentlyContinue }
+          $exe = 'obj/Release/publish/RuneshapePriceChecker.exe'
+          $zip = 'bin/Release/RuneshapePriceChecker.zip'
+          $installer = 'bin/Release/RuneshapePriceChecker-Installer.exe'
+          foreach ($path in @($exe, $zip, $installer)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing release artifact: $path" }
+          }
+          $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $exe).Path).FileVersion
+          if ($version -ne "$env:RELEASE_NUMERIC_VERSION.0") { throw 'Executable version does not match the draft tag.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $zip).Path)
+          try {
+            $names = @($archive.Entries | ForEach-Object { $_.FullName } | Sort-Object)
+            if ($names.Count -ne 2 -or $names[0] -ne 'README.md' -or $names[1] -ne 'RuneshapePriceChecker.exe') {
+              throw 'The portable ZIP must contain exactly README.md and RuneshapePriceChecker.exe.'
+            }
+            $entry = $archive.GetEntry('RuneshapePriceChecker.exe')
+            $stream = $entry.Open()
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $zipHash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+            finally { $stream.Dispose(); $sha.Dispose() }
+            if ($zipHash -ne (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash) { throw 'The ZIP executable differs from the published executable.' }
+          }
+          finally { $archive.Dispose() }
+          Write-Output 'Release build, tests, and package verification passed.'
+
+      - name: Install Sentry CLI
+        shell: pwsh
+        run: |
+          npm install --global '@sentry/cli@2.58.2'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload executable debug information to Sentry
+        shell: pwsh
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORGANIZATION }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT_ID }}
+          SENTRY_URL: https://sentry.io/
+        run: |
+          foreach ($name in @('SENTRY_AUTH_TOKEN', 'SENTRY_ORG', 'SENTRY_PROJECT')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing required secret for $name." }
+          }
+          $exe = 'obj/Release/publish/RuneshapePriceChecker.exe'
+          $PSNativeCommandUseErrorActionPreference = $false
+          try {
+            $checkOutput = sentry-cli debug-files check --json $exe 2>$null
+            if ($LASTEXITCODE -ne 0) { throw 'Debug-file check command failed.' }
+            $check = ($checkOutput -join "`n") | ConvertFrom-Json -ErrorAction Stop
+          } catch { throw 'Sentry debug-file verification failed.' }
+          if (-not $check.is_usable -or $check.type -ne 'pe' -or @($check.variants).Count -ne 1 -or $check.variants[0].arch -ne 'x86_64' -or $check.features -notmatch '(^|,\s*)unwind(,|$)') {
+            throw 'The executable has no usable x64 stack-unwinding information.'
+          }
+          $debugId = $check.variants[0].debug_id
+          if ($debugId -notmatch '\A[0-9a-f][0-9a-f-]{31,63}\z') { throw 'The executable has no valid debug identifier.' }
+          try {
+            sentry-cli debug-files upload --wait --id $debugId --require-all $exe *> $null
+            if ($LASTEXITCODE -ne 0) { throw 'Upload command failed.' }
+          } catch { throw 'Sentry debug-file upload failed. Check the configured token, organization, and project.' }
+          Write-Output 'Executable debug information uploaded to Sentry.'
+
+      - name: Attach artifacts and publish draft release
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+          RELEASE_TAG: ${{ steps.draft.outputs.tag }}
+          RELEASE_TARGET: ${{ steps.draft.outputs.target }}
+          RELEASE_SHA: ${{ steps.draft.outputs.sha }}
+          RELEASE_PRERELEASE: ${{ steps.draft.outputs.prerelease }}
+        with:
+          debug: false
+          script: |
+            const fs = require('fs');
+            const crypto = require('crypto');
+            const { owner, repo } = context.repo;
+            const release_id = Number(process.env.RELEASE_ID);
+            const tag = process.env.RELEASE_TAG;
+            const target = process.env.RELEASE_TARGET;
+            const sha = process.env.RELEASE_SHA;
+            const prerelease = process.env.RELEASE_PRERELEASE === 'true';
+            const safeCall = async (operation, call) => {
+              try { return await call(); }
+              catch (error) {
+                const status = Number.isInteger(error?.status) ? error.status : undefined;
+                const clean = new Error(`${operation} failed${status === undefined ? '' : ` (HTTP ${status})`}.`);
+                clean.status = status;
+                throw clean;
+              }
+            };
+            async function checkedDraft() {
+              const { data: draft } = await safeCall('Reading draft release', () => github.rest.repos.getRelease({ owner, repo, release_id }));
+              if (!draft.draft || draft.tag_name !== tag || draft.target_commitish !== target || !!draft.prerelease !== prerelease) throw new Error('The draft release changed during the build.');
+              let tagObject;
+              try {
+                ({ data: { object: tagObject } } = await safeCall('Reading tag', () => github.rest.git.getRef({ owner, repo, ref: `tags/${tag}` })));
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+              for (let depth = 0; tagObject?.type === 'tag'; depth++) {
+                if (depth >= 8) throw new Error('Too many nested annotated tags.');
+                ({ data: { object: tagObject } } = await safeCall('Reading annotated tag', () => github.rest.git.getTag({ owner, repo, tag_sha: tagObject.sha })));
+              }
+              if (tagObject && tagObject.type !== 'commit') throw new Error('The release tag does not point to a commit.');
+              const { data: commit } = await safeCall('Reading target commit', () => github.rest.repos.getCommit({ owner, repo, ref: tagObject ? tagObject.sha : target }));
+              if (commit.sha.toLowerCase() !== sha.toLowerCase()) throw new Error('The draft target or tag moved during the build.');
+              return { draft, tagExists: !!tagObject };
+            }
+            const { draft: initial } = await checkedDraft();
+            const { data: generated } = await safeCall('Generating changelog', () => github.rest.repos.generateReleaseNotes({ owner, repo, tag_name: tag, target_commitish: sha }));
+            const changelog = generated.body?.match(/^\*\*Full Changelog\*\*:\s*\S+\s*$/m)?.[0].trim();
+            if (!changelog) throw new Error('GitHub did not generate a Full Changelog link.');
+            const currentLink = initial.body?.match(/^\*\*Full Changelog\*\*:\s*\S+\s*$/m)?.[0].trim();
+            if (currentLink && currentLink !== changelog) throw new Error('The draft contains a different Full Changelog link.');
+            const artifacts = ['bin/Release/RuneshapePriceChecker.zip', 'bin/Release/RuneshapePriceChecker-Installer.exe'].map(path => {
+              const data = fs.readFileSync(path);
+              return { name: path.split('/').pop(), data, digest: 'sha256:' + crypto.createHash('sha256').update(data).digest('hex') };
+            });
+            async function readVerifiedAssets(requireComplete) {
+              const existingAssets = await safeCall('Listing release assets', () => github.paginate(github.rest.repos.listReleaseAssets, { owner, repo, release_id, per_page: 100 }));
+              if (existingAssets.some(asset => !artifacts.some(artifact => artifact.name === asset.name))) {
+                throw new Error('The draft contains an unexpected attachment. Remove extra attachments before publishing.');
+              }
+              for (const artifact of artifacts) {
+                const existing = existingAssets.filter(asset => asset.name === artifact.name);
+                if (existing.length > 1 || (existing.length === 1 && existing[0].digest !== artifact.digest)) throw new Error(`Draft already contains a different or unverifiable ${artifact.name}.`);
+                if (requireComplete && existing.length === 0) throw new Error('A verified release asset is missing.');
+                artifact.upload = existing.length === 0;
+              }
+            }
+            await readVerifiedAssets(false);
+            for (const artifact of artifacts) {
+              if (artifact.upload) await safeCall('Uploading release asset', () => github.rest.repos.uploadReleaseAsset({ owner, repo, release_id, name: artifact.name, data: artifact.data, headers: { 'content-type': 'application/octet-stream', 'content-length': artifact.data.length } }));
+            }
+            const { draft: current, tagExists } = await checkedDraft();
+            await readVerifiedAssets(true);
+            const body = current.body || '';
+            const link = body.match(/^\*\*Full Changelog\*\*:\s*\S+\s*$/m)?.[0].trim();
+            if (link && link !== changelog) throw new Error('The draft Full Changelog link changed during the build.');
+            const update = { owner, repo, release_id, body: link ? body : body + (body ? '\n\n' : '') + changelog, draft: false, prerelease };
+            if (!tagExists) update.target_commitish = sha;
+            if (prerelease) update.make_latest = 'false';
+            await safeCall('Publishing release', () => github.rest.repos.updateRelease(update));

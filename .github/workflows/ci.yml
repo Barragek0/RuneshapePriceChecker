@@ -19,6 +19,9 @@ jobs:
       - name: Publish and test
         run: dotnet publish RuneshapePriceChecker.csproj -c Release
 
+      - name: Verify release workflow
+        run: node tests/release-workflow.test.cjs
+
       - name: Upload published executable
         uses: actions/upload-artifact@v4
         with:
