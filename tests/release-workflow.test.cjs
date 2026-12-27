@@ -202,6 +202,7 @@ test('secret-bearing publish stays quiet and rejects a DSN with a private key', 
 });
 
 test('Sentry output stays private on success, upload failure and malformed debug output', () => {
+  assert.match(yaml, /SENTRY_AUTH_TOKEN:\s*\$\{\{ secrets\.SENTRY_DEBUG_UPLOAD_TOKEN \}\}/);
   const commands = readPowerShellStep('Upload executable debug information to Sentry');
   const fakeSentry = `function sentry-cli {
     $global:LASTEXITCODE = 0
@@ -212,6 +213,13 @@ test('Sentry output stays private on success, upload failure and malformed debug
     Write-Output $env:RELEASE_FIXTURE_MARKER
     Write-Warning $env:RELEASE_FIXTURE_MARKER
     if ($env:RELEASE_FIXTURE_MODE -eq 'fail-upload') { $global:LASTEXITCODE = 1 }
+    if ($env:RELEASE_FIXTURE_MODE -eq 'forbidden') { Write-Output ('http status: 403 ' + $env:RELEASE_FIXTURE_MARKER); $global:LASTEXITCODE = 1 }
+    if ($env:RELEASE_FIXTURE_MODE -eq 'network') { Write-Output ('Could not connect ' + $env:RELEASE_FIXTURE_MARKER); $global:LASTEXITCODE = 1 }
+  }
+  function Invoke-RestMethod {
+    if ($env:RELEASE_FIXTURE_MODE -eq 'missing-file') { return @() }
+    if ($env:RELEASE_FIXTURE_MODE -eq 'api-error') { throw $env:RELEASE_FIXTURE_MARKER }
+    return @{ debugId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'; symbolType = 'pe'; cpuName = 'x86_64'; data = @{ features = @('unwind') } }
   }`;
   const run = mode => runPowerShell(commands, fakeSentry, {
     RELEASE_FIXTURE_MODE: mode, SENTRY_AUTH_TOKEN: syntheticMarker, SENTRY_ORG: 'fixture', SENTRY_PROJECT: 'fixture'
@@ -220,6 +228,18 @@ test('Sentry output stays private on success, upload failure and malformed debug
   const failed = run('fail-upload');
   assert.equal(failed.code, 1);
   assert.match(failed.output, /Sentry debug-file upload failed/);
+  const forbidden = run('forbidden');
+  assert.equal(forbidden.code, 1);
+  assert.match(forbidden.output, /HTTP 403/);
+  const network = run('network');
+  assert.equal(network.code, 1);
+  assert.match(network.output, /network or TLS error/);
+  const missing = run('missing-file');
+  assert.equal(missing.code, 1);
+  assert.match(missing.output, /expected x64 unwind information was not confirmed/);
+  const apiError = run('api-error');
+  assert.equal(apiError.code, 1);
+  assert.match(apiError.output, /expected x64 unwind information was not confirmed/);
   const invalid = run('invalid-json');
   assert.equal(invalid.code, 1);
   assert.match(invalid.output, /Sentry debug-file verification failed/);

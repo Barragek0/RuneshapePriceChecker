@@ -152,7 +152,7 @@ jobs:
       - name: Upload executable debug information to Sentry
         shell: pwsh
         env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_DEBUG_UPLOAD_TOKEN }}
           SENTRY_ORG: ${{ secrets.SENTRY_ORGANIZATION }}
           SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT_ID }}
           SENTRY_URL: https://sentry.io/
@@ -172,10 +172,31 @@ jobs:
           }
           $debugId = $check.variants[0].debug_id
           if ($debugId -notmatch '\A[0-9a-f][0-9a-f-]{31,63}\z') { throw 'The executable has no valid debug identifier.' }
+          $uploadFailure = 'Sentry debug-file upload failed. The CLI did not provide a recognized error.'
           try {
-            sentry-cli debug-files upload --wait --id $debugId --require-all $exe *> $null
-            if ($LASTEXITCODE -ne 0) { throw 'Upload command failed.' }
-          } catch { throw 'Sentry debug-file upload failed. Check the configured token, organization, and project.' }
+            $uploadOutput = @(sentry-cli debug-files upload --wait --id $debugId $exe *>&1)
+            if ($LASTEXITCODE -ne 0) {
+              $details = $uploadOutput -join "`n"
+              if ($details -match '(?i)http status:\s*(401|403|404|429|5\d\d)\b') {
+                $uploadFailure = "Sentry debug-file upload failed with HTTP $($Matches[1]). Check the token permissions and organization/project configuration."
+              } elseif ($details -match '(?i)could not resolve|could not connect|timed out|ssl connect|certificate') {
+                $uploadFailure = 'Sentry debug-file upload failed due to a network or TLS error.'
+              } elseif ($details -match '(?i)not all.*(?:identifiers|debug ids).*found|missing debug (?:identifiers|ids)') {
+                $uploadFailure = 'Sentry debug-file upload failed because the requested debug identifier was not found.'
+              }
+              throw 'Upload command failed.'
+            }
+          } catch { throw $uploadFailure }
+          try {
+            $org = [Uri]::EscapeDataString($env:SENTRY_ORG)
+            $project = [Uri]::EscapeDataString($env:SENTRY_PROJECT)
+            $uri = "https://sentry.io/api/0/projects/$org/$project/files/dsyms/?debug_id=$debugId"
+            $files = @(Invoke-RestMethod -Uri $uri -Headers @{ Authorization = "Bearer $env:SENTRY_AUTH_TOKEN" } -ErrorAction Stop)
+            $matchingFiles = @($files | Where-Object {
+              $_.debugId -eq $debugId -and $_.symbolType -eq 'pe' -and $_.cpuName -eq 'x86_64' -and $_.data.features -contains 'unwind'
+            })
+            if ($matchingFiles.Count -eq 0) { throw 'The uploaded executable debug file was not found.' }
+          } catch { throw 'Sentry debug-file verification failed: the expected x64 unwind information was not confirmed.' }
           Write-Output 'Executable debug information uploaded to Sentry.'
 
       - name: Attach artifacts and publish draft release
