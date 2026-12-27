@@ -1,11 +1,51 @@
 ﻿using System.IO;
 using RuneshapePriceChecker.Startup;
 using Xunit;
+using System.Diagnostics;
 
 namespace RuneshapePriceChecker.Tests.Startup;
 
 public class TesseractBootstrapperTests
 {
+    [Theory]
+    [InlineData("sentry-first")]
+    [InlineData("tesseract-first")]
+    public void NativeLibraries_LoadInEitherStartupOrder(string order)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rpc-native-test-" + Guid.NewGuid().ToString("N"));
+        var executable = Path.Combine(AppContext.BaseDirectory, "CrashSimulator.exe");
+        var start = new ProcessStartInfo(executable, order)
+        {
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            CreateNoWindow = true
+        };
+        start.Environment["SENTRY_TEST_ROOT"] = root;
+        start.Environment["SENTRY_TEST_DSN"] = "http://0123456789abcdef0123456789abcdef@127.0.0.1:1/1";
+
+        try
+        {
+            Assert.False(File.Exists(Path.Combine(AppContext.BaseDirectory, "tesseract50.dll")));
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(30000))
+            {
+                process.Kill(entireProcessTree: true);
+                Assert.Fail("Native library startup timed out.");
+            }
+            var diagnostics = output.GetAwaiter().GetResult() + error.GetAwaiter().GetResult();
+            Assert.True(process.ExitCode == 0, diagnostics);
+            Assert.Contains("Sentry enabled: True", diagnostics, StringComparison.Ordinal);
+            Assert.Contains("Tesseract initialized", diagnostics, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
     [Fact]
     public void IsLanguageDataAvailable_English_ReturnsTrue()
     {

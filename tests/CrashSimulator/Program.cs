@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using RuneshapePriceChecker.OCR;
 using RuneshapePriceChecker.Startup;
 
 var crashType = args.Length > 0 ? args[0].ToLowerInvariant() : "";
@@ -26,6 +27,8 @@ Directory.CreateDirectory(sentryRoot);
 File.WriteAllText(logPath, "CrashSimulator diagnostic log\n");
 File.WriteAllText(contextPath, "{\"simulator\":true}\n");
 var dsn = Environment.GetEnvironmentVariable("SENTRY_TEST_DSN") ?? string.Empty;
+if (crashType == "tesseract-first")
+    InitializeTesseract();
 var reporter = SentryCrashReporter.Start(new SentryCrashReporterOptions(
     !string.IsNullOrWhiteSpace(dsn), dsn, "crash-simulator@1.0.0", "test",
     databasePath,
@@ -38,6 +41,14 @@ Console.Error.Flush();
 
 switch (crashType)
 {
+    case "sentry-first":
+        InitializeTesseract();
+        goto case "tesseract-first";
+
+    case "tesseract-first":
+        reporter.Dispose();
+        return reporter.IsEnabled ? 0 : 1;
+
     case "access-violation-read":
     case "av-read":
         Marshal.ReadByte(IntPtr.Zero);
@@ -82,6 +93,12 @@ return 1;
 
 [DllImport("kernel32.dll")]
 static extern uint SetErrorMode(uint mode);
+
+static void InitializeTesseract()
+{
+    using var engine = new NativeTesseractEngine(TesseractBootstrapper.ResolveTessDataPath(), "eng");
+    Console.Error.WriteLine("Tesseract initialized");
+}
 
 [MethodImpl(MethodImplOptions.NoInlining)]
 static void Recurse(int depth)

@@ -9,6 +9,7 @@ internal static class TesseractBootstrapper
     private const string TessDataBestBaseUrl = "https://github.com/tesseract-ocr/tessdata_best/raw/main/";
     private static readonly string TessDataSubDir = Path.Combine("ocr", "tesseract");
     private const string RuntimesSubDir = "runtimes";
+    private static string? _sentryLibraryPath;
 
     static TesseractBootstrapper()
     {
@@ -25,6 +26,8 @@ internal static class TesseractBootstrapper
 
         return string.Empty;
     }
+
+    internal static void SetSentryLibraryPath(string path) => _sentryLibraryPath = path;
 
     public static async Task EnsureLanguageDataAvailableAsync(string language, CancellationToken cancellationToken)
     {
@@ -188,6 +191,9 @@ internal static class TesseractBootstrapper
                 typeof(OCR.NativeTesseractEngine).Assembly,
                 (libraryName, assembly, searchPath) =>
                 {
+                    if (string.Equals(libraryName, "sentry", StringComparison.OrdinalIgnoreCase))
+                        return _sentryLibraryPath is null ? IntPtr.Zero : NativeLibrary.Load(_sentryLibraryPath);
+
                     if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
                         !libraryName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                     {

@@ -9,20 +9,6 @@ namespace RuneshapePriceChecker.Startup;
 internal static partial class SentryNativeMethods
 {
     private const string LibraryName = "sentry";
-    private static string? _libraryPath;
-
-    static SentryNativeMethods()
-    {
-        NativeLibrary.SetDllImportResolver(typeof(SentryNativeMethods).Assembly, (name, _, _) =>
-        {
-            if (!string.Equals(name, LibraryName, StringComparison.OrdinalIgnoreCase) || _libraryPath is null)
-                return IntPtr.Zero;
-            return NativeLibrary.Load(_libraryPath);
-        });
-    }
-
-    internal static void SetLibraryPath(string path) => _libraryPath = path;
-
     [LibraryImport(LibraryName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial IntPtr sentry_options_new();
@@ -156,7 +142,7 @@ internal sealed class SentryCrashReporter : IDisposable
             var runtimeDirectory = Path.GetDirectoryName(options.HandlerPath)
                 ?? throw new InvalidOperationException("The Sentry handler path has no parent directory.");
             var (sentryPath, handlerPath) = ExtractRuntimeFiles(assembly, runtimeDirectory);
-            SentryNativeMethods.SetLibraryPath(sentryPath);
+            TesseractBootstrapper.SetSentryLibraryPath(sentryPath);
             nativeOptions = SentryNativeMethods.sentry_options_new();
             if (nativeOptions == IntPtr.Zero)
                 throw new InvalidOperationException("Sentry options could not be created.");
