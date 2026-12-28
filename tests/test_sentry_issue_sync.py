@@ -1,6 +1,10 @@
 import importlib.util
+import http.client
+import io
 import pathlib
 import unittest
+import urllib.error
+from contextlib import redirect_stderr
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -12,6 +16,60 @@ spec.loader.exec_module(sync)
 
 
 class SentryIssueSyncTests(unittest.TestCase):
+    def test_read_retries_after_truncated_response(self):
+        class Response(io.BytesIO):
+            headers = {}
+
+        opener = mock.Mock()
+        opener.open.side_effect = [
+            http.client.IncompleteRead(b"partial private response"),
+            Response(b"[]"),
+        ]
+        with mock.patch.object(sync.urllib.request, "build_opener", return_value=opener), \
+             mock.patch.object(sync.time, "sleep") as pause:
+            self.assertEqual(sync.request_json("https://sentry.io/api/0/example", "token"), ([], {}))
+        self.assertEqual(opener.open.call_count, 2)
+        pause.assert_called_once_with(1)
+
+    def test_ambiguous_github_write_is_reported_without_retrying_or_leaking_data(self):
+        opener = mock.Mock()
+        opener.open.side_effect = http.client.IncompleteRead(b"private response body")
+        with mock.patch.object(sync.urllib.request, "build_opener", return_value=opener), \
+             mock.patch.object(sync.time, "sleep") as pause:
+            with self.assertRaisesRegex(sync.SyncError, r"^GitHub POST failed during transport \(IncompleteRead\)$"):
+                sync.request_json("https://api.github.com/repos/example/private-project/issues",
+                                  "private-token", "POST", {"body": "private event data"})
+        opener.open.assert_called_once()
+        pause.assert_not_called()
+
+    def test_permission_denial_is_reported_immediately(self):
+        url = "https://sentry.io/api/0/organizations/private-project/issues/"
+        opener = mock.Mock()
+        opener.open.side_effect = urllib.error.HTTPError(url, 403, "private error payload", {}, None)
+        with mock.patch.object(sync.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(sync.SyncError, r"^Sentry GET failed with HTTP 403$"):
+                sync.request_json(url, "private-token")
+        opener.open.assert_called_once()
+
+    def test_unexpected_error_logs_type_without_the_exception_message(self):
+        stderr = io.StringIO()
+        with mock.patch.object(sync, "main", side_effect=TypeError("private crash payload")), redirect_stderr(stderr):
+            self.assertEqual(sync.cli(), 1)
+        self.assertIn("TypeError", stderr.getvalue())
+        self.assertNotIn("private crash payload", stderr.getvalue())
+
+    def test_nullable_event_details_do_not_break_the_allowlisted_summary(self):
+        group = {"id": "42", "count": "1", "firstSeen": "2026-12-20T01:00:00Z",
+                 "lastSeen": "2026-12-20T02:00:00Z"}
+        for entries in (None, [{"type": "exception", "data": {"values": None}}],
+                        [{"type": "exception", "data": {"values": [{"stacktrace": {"frames": None}}]}}]):
+            with self.subTest(entries=entries):
+                event = {"entries": entries, "tags": None, "message": "private crash payload"}
+                self.assertEqual(sync.issue_title(group, event), "Error: Unknown error")
+                result = sync.summary(group, event, [])
+                self.assertIn("Occurrences: 1", result)
+                self.assertNotIn("private crash payload", result)
+
     def test_allowlist_never_copies_sensitive_fields(self):
         private = "alice@example.com C:\\Users\\Alice\\secret-token"
         group = {
@@ -111,6 +169,18 @@ class SentryIssueSyncTests(unittest.TestCase):
             result = sync.fetch_error_excerpt("https://sentry.io/api/0/organizations/acme/", "secret", "123", {"eventID": "b" * 32}, [])
         self.assertEqual(result, [])
         self.assertEqual(opener.open.call_count, 1)
+
+    def test_truncated_optional_attachment_does_not_block_issue_creation(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"private log")
+        opener = mock.Mock()
+        opener.open.return_value = response
+        attachments = [{"id": "4", "name": "abc-log.txt", "size": 10}]
+        with mock.patch.object(sync, "request_json", return_value=(attachments, {})), \
+             mock.patch.object(sync.urllib.request, "build_opener", return_value=opener):
+            result = sync.fetch_error_excerpt("https://sentry.io/api/0/organizations/acme/",
+                                              "secret", "123", {"eventID": "b" * 32}, [])
+        self.assertEqual(result, [])
 
     def test_managed_absolute_path_is_reduced_to_tracked_relative_path(self):
         event = {"entries": [{"type": "exception", "data": {"values": [{

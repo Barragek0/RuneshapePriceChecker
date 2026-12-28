@@ -2,11 +2,14 @@
 """Mirror Sentry issue groups using a strict allowlist of public fields."""
 
 import datetime
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
+import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,13 +76,26 @@ def request_json(url, token, method="GET", payload=None):
         "Content-Type": "application/json",
         "User-Agent": "RuneshapePriceChecker-Sentry-Sync",
     })
-    try:
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
-            return json.load(response), response.headers
-    except urllib.error.HTTPError as error:
-        raise SyncError("API request failed with HTTP " + str(error.code)) from None
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
-        raise SyncError("API request failed or returned invalid JSON") from None
+    service = "Sentry" if urllib.parse.urlsplit(url).hostname == "sentry.io" else "GitHub"
+    operation = f"{service} {method}"
+    # A write may have succeeded before the connection failed. Let the next sync reconcile it.
+    attempts = 3 if method == "GET" else 1
+    opener = urllib.request.build_opener(NoRedirect())
+    for attempt in range(attempts):
+        try:
+            with opener.open(request, timeout=30) as response:
+                return json.load(response), response.headers
+        except urllib.error.HTTPError as error:
+            failure = f"{operation} failed with HTTP {error.code}"
+            if error.code not in (502, 503, 504):
+                raise SyncError(failure) from None
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
+            failure = f"{operation} failed during transport ({type(error).__name__})"
+        except ValueError:
+            raise SyncError(f"{operation} returned invalid JSON") from None
+        if attempt + 1 < attempts:
+            time.sleep(2 ** attempt)
+    raise SyncError(failure)
 
 
 def github_pages(base_url, token, path, query=None):
@@ -126,50 +142,55 @@ def tracked_sources():
     return sorted({path for path in result.stdout.splitlines() if SAFE_PATH.fullmatch(path)})
 
 
+def array_field(record, key):
+    value = record.get(key) if isinstance(record, dict) else None
+    return value if isinstance(value, list) else ()
+
+
+def event_exceptions(event):
+    for entry in array_field(event, "entries"):
+        if isinstance(entry, dict) and entry.get("type") == "exception":
+            for exception in array_field(entry.get("data"), "values"):
+                if isinstance(exception, dict):
+                    yield exception
+
+
 def public_crash_details(event, sources):
     """Publish only validated crash fields and known system-module symbols."""
     types = set()
     frames = []
-    if not isinstance(event, dict):
-        return types, frames
-    for entry in event.get("entries", []):
-        if not isinstance(entry, dict) or entry.get("type") != "exception":
-            continue
-        data = entry.get("data") or {}
-        for exception in data.get("values", []):
-            if not isinstance(exception, dict):
+    for exception in event_exceptions(event):
+        name = exception.get("type")
+        if isinstance(name, str) and name in SAFE_TYPES:
+            types.add(name)
+        stack = exception.get("stacktrace") or {}
+        for frame in array_field(stack, "frames"):
+            if not isinstance(frame, dict):
                 continue
-            name = exception.get("type")
-            if isinstance(name, str) and name in SAFE_TYPES:
-                types.add(name)
-            stack = exception.get("stacktrace") or {}
-            for frame in stack.get("frames", []):
-                if not isinstance(frame, dict):
-                    continue
-                line = frame.get("lineNo")
-                parts = []
-                if type(line) is int and 1 <= line <= 10000000:
-                    matches = set()
-                    for filename in (frame.get("filename"), frame.get("absPath"), frame.get("abs_path")):
-                        if not isinstance(filename, str) or len(filename) > 4096:
-                            continue
-                        normalized = filename.replace("\\", "/").lower()
-                        matches.update(path for path in sources if normalized == path.lower()
-                                       or normalized.endswith("/" + path.lower()))
-                    if len(matches) == 1:
-                        parts.append(next(iter(matches)) + ":" + str(line))
-                package = frame.get("package") or frame.get("module") or ""
-                module = package.replace("\\", "/").rsplit("/", 1)[-1].lower() if isinstance(package, str) else ""
-                if module in SAFE_MODULES:
-                    symbol = frame.get("function") or frame.get("symbol")
-                    parts.append(module)
-                    if isinstance(symbol, str) and symbol in SAFE_SYMBOLS:
-                        parts.append(symbol)
-                address = frame.get("instructionAddr")
-                if isinstance(address, str) and ADDRESS.fullmatch(address):
-                    parts.append(address)
-                if parts:
-                    frames.append(" ".join(parts))
+            line = frame.get("lineNo")
+            parts = []
+            if type(line) is int and 1 <= line <= 10000000:
+                matches = set()
+                for filename in (frame.get("filename"), frame.get("absPath"), frame.get("abs_path")):
+                    if not isinstance(filename, str) or len(filename) > 4096:
+                        continue
+                    normalized = filename.replace("\\", "/").lower()
+                    matches.update(path for path in sources if normalized == path.lower()
+                                   or normalized.endswith("/" + path.lower()))
+                if len(matches) == 1:
+                    parts.append(next(iter(matches)) + ":" + str(line))
+            package = frame.get("package") or frame.get("module") or ""
+            module = package.replace("\\", "/").rsplit("/", 1)[-1].lower() if isinstance(package, str) else ""
+            if module in SAFE_MODULES:
+                symbol = frame.get("function") or frame.get("symbol")
+                parts.append(module)
+                if isinstance(symbol, str) and symbol in SAFE_SYMBOLS:
+                    parts.append(symbol)
+            address = frame.get("instructionAddr")
+            if isinstance(address, str) and ADDRESS.fullmatch(address):
+                parts.append(address)
+            if parts:
+                frames.append(" ".join(parts))
     return types, frames[-100:]
 
 
@@ -191,15 +212,12 @@ def event_fields(event):
             if isinstance(value, str) and re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,8}){0,4}", value):
                 os_parts.append(value)
     handled = None
-    for entry in event.get("entries", []):
-        if isinstance(entry, dict) and entry.get("type") == "exception":
-            for exception in (entry.get("data") or {}).get("values", []):
-                if isinstance(exception, dict):
-                    mechanism = exception.get("mechanism") or {}
-                    if isinstance(mechanism, dict) and type(mechanism.get("handled")) is bool:
-                        handled = mechanism["handled"]
+    for exception in event_exceptions(event):
+        mechanism = exception.get("mechanism")
+        if isinstance(mechanism, dict) and type(mechanism.get("handled")) is bool:
+            handled = mechanism["handled"]
     if handled is None:
-        for tag in event.get("tags", []):
+        for tag in array_field(event, "tags"):
             if isinstance(tag, dict) and tag.get("key") == "handled" and tag.get("value") in ("yes", "no"):
                 handled = tag["value"] == "yes"
     return version, " ".join(os_parts) or None, handled
@@ -232,9 +250,10 @@ def additional_fields(event):
         "environment": ("Environment", {"production", "development", "staging"}),
         "level": ("Severity", {"fatal", "error", "warning", "info", "debug"}),
     }
-    for tag in event.get("tags", []):
-        if isinstance(tag, dict) and tag.get("key") in allowed_tags:
-            label, allowed = allowed_tags[tag["key"]]
+    for tag in array_field(event, "tags"):
+        key = tag.get("key") if isinstance(tag, dict) else None
+        if isinstance(key, str) and key in allowed_tags:
+            label, allowed = allowed_tags[key]
             value = tag.get("value")
             if isinstance(value, str) and value in allowed:
                 fields.append(label + ": " + value)
@@ -320,7 +339,7 @@ def fetch_error_excerpt(sentry_base, token, project_id, event, sources):
             if len(content) > 5 * 1024 * 1024:
                 return []
             return safe_error_excerpt(content.decode("utf-8", errors="replace"), sources)
-    except (SyncError, urllib.error.URLError, TimeoutError, ValueError, OSError):
+    except (SyncError, urllib.error.URLError, ValueError, OSError, http.client.HTTPException):
         return []
     return []
 
@@ -333,12 +352,8 @@ def issue_title(group, event):
         metadata = event.get("metadata")
         if isinstance(metadata, dict):
             texts.extend([metadata.get("type"), metadata.get("value")])
-        for entry in event.get("entries", []):
-            if isinstance(entry, dict) and entry.get("type") == "exception":
-                data = entry.get("data") or {}
-                for exception in data.get("values", []):
-                    if isinstance(exception, dict):
-                        texts.extend([exception.get("type"), exception.get("value")])
+        for exception in event_exceptions(event):
+            texts.extend([exception.get("type"), exception.get("value")])
     texts = [text for text in texts if isinstance(text, str) and len(text) <= 4096]
     for text in texts:
         types.update(name for name in SAFE_TYPES if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text))
@@ -451,12 +466,20 @@ def main():
     print("Sentry issue sync completed.")
 
 
-if __name__ == "__main__":
+def cli():
     try:
         main()
+        return 0
     except SyncError as error:
         print(str(error), file=sys.stderr)
-        sys.exit(1)
-    except Exception:
-        print("Sentry issue sync failed; no event data was logged.", file=sys.stderr)
-        sys.exit(1)
+    except Exception as error:
+        frame = next((frame for frame in reversed(traceback.extract_tb(error.__traceback__))
+                      if frame.filename == __file__), None)
+        location = f" in {frame.name}:{frame.lineno}" if frame else ""
+        print(f"Sentry issue sync failed ({type(error).__name__}{location}); no event data was logged.",
+              file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(cli())
