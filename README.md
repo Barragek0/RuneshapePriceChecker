@@ -7,7 +7,7 @@ It reads item rows from the runeshape panel with OCR (Optical Character Recognit
 ## Requirements
 
 - Windows 7 or later (Windows 10 build 1809+ recommended for Windows OCR)
-- Your in-game **UI Brightness** setting under **Graphics** must be above `-0.8` (ideally `0.0` or higher) and below `+1.0`. Values outside of this range may cause incorrect item matching or prevent text detection entirely.
+- Your in-game **UI Brightness** setting under **Graphics** must be above `-0.8` and below `+1.0`. Values outside of this range may cause incorrect item matching or prevent text detection entirely.
 - **Borderless Windowed** or **Windowed** display mode — exclusive fullscreen blocks screen capture. The tool warns you if it detects fullscreen.
 
 ## Download
