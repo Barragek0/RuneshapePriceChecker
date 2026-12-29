@@ -799,53 +799,67 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <!-- OCR language pack warning bar -->
-                        <Border Grid.Row="0"
-                                x:Name="OcrLanguageWarning"
-                                Visibility="Collapsed"
-                                Background="#2A1E1E"
-                                Padding="12,8">
-                            <TextBlock Foreground="{StaticResource RedBrush}"
-                                       FontSize="12"
-                                       TextWrapping="Wrap">
-                            <Run Text="Language pack not installed for "/>
-                            <Run x:Name="WarningLanguageName"
-                                 Text="this language"
-                                 FontWeight="Bold"/>
-                            <Run Text=", text recognition may be inaccurate. "/>
-                            <Hyperlink x:Name="InstallLanguageLink"
-                                       NavigateUri="ms-settings:regionlanguage-adddisplaylanguage"
-                                       Foreground="{StaticResource AccentBrush}"
-                                       RequestNavigate="InstallLanguageLink_RequestNavigate">
-                                <Run Text="Install the language pack here"/>
-                            </Hyperlink>
-                            <Run Text=" (recommended) or "/>
-                            <Hyperlink x:Name="SwitchToTesseractLink"
-                                       NavigateUri="switch:tesseract"
-                                       Foreground="{StaticResource AccentBrush}"
-                                       RequestNavigate="SwitchToTesseractLink_RequestNavigate">
-                                <Run Text="switch to Tesseract"/>
-                            </Hyperlink>
-                            <Run Text=" (much slower)."/>
-                            </TextBlock>
-                        </Border>
+                        <StackPanel Grid.Row="0">
+                            <Border x:Name="LeagueChangedNotice"
+                                    Visibility="Collapsed"
+                                    Background="#1E2A37"
+                                    Padding="12,8">
+                                <DockPanel LastChildFill="True">
+                                    <Button DockPanel.Dock="Right" Content="&#x00D7;" Width="24" Height="24"
+                                            ToolTip="Dismiss" Click="DismissLeagueChanged_Click"/>
+                                    <TextBlock x:Name="LeagueChangedText" Foreground="{StaticResource TextPrimary}"
+                                               FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                            <!-- OCR language pack warning bar -->
+                            <Border
+                                    x:Name="OcrLanguageWarning"
+                                    Visibility="Collapsed"
+                                    Background="#2A1E1E"
+                                    Padding="12,8">
+                                <TextBlock Foreground="{StaticResource RedBrush}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap">
+                                <Run Text="Language pack not installed for "/>
+                                <Run x:Name="WarningLanguageName"
+                                     Text="this language"
+                                     FontWeight="Bold"/>
+                                <Run Text=", text recognition may be inaccurate. "/>
+                                <Hyperlink x:Name="InstallLanguageLink"
+                                           NavigateUri="ms-settings:regionlanguage-adddisplaylanguage"
+                                           Foreground="{StaticResource AccentBrush}"
+                                           RequestNavigate="InstallLanguageLink_RequestNavigate">
+                                    <Run Text="Install the language pack here"/>
+                                </Hyperlink>
+                                <Run Text=" (recommended) or "/>
+                                <Hyperlink x:Name="SwitchToTesseractLink"
+                                           NavigateUri="switch:tesseract"
+                                           Foreground="{StaticResource AccentBrush}"
+                                           RequestNavigate="SwitchToTesseractLink_RequestNavigate">
+                                    <Run Text="switch to Tesseract"/>
+                                </Hyperlink>
+                                <Run Text=" (much slower)."/>
+                                </TextBlock>
+                            </Border>
 
-                        <!-- Unsupported language warning bar -->
-                        <Border Grid.Row="0"
-                                x:Name="OcrUnsupportedLanguageWarning"
-                                Visibility="Collapsed"
-                                Background="#2A1E1E"
-                                Padding="12,8">
-                            <TextBlock Foreground="{StaticResource RedBrush}"
-                                       FontSize="12"
-                                       TextWrapping="Wrap">
-                            <Run Text="OCR disabled — "/>
-                            <Run x:Name="UnsupportedLanguageName"
-                                 Text="this language"
-                                 FontWeight="Bold"/>
-                            <Run Text=" is not supported by the app."/>
-                            </TextBlock>
-                        </Border>
+                            <!-- Unsupported language warning bar -->
+                            <Border
+                                    x:Name="OcrUnsupportedLanguageWarning"
+                                    Visibility="Collapsed"
+                                    Background="#2A1E1E"
+                                    Padding="12,8">
+                                <TextBlock Foreground="{StaticResource RedBrush}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap">
+                                <Run Text="OCR disabled — "/>
+                                <Run x:Name="UnsupportedLanguageName"
+                                     Text="this language"
+                                     FontWeight="Bold"/>
+                                <Run Text=" is not supported by the app."/>
+                                </TextBlock>
+                            </Border>
+
+                        </StackPanel>
 
                         <!-- Log panel -->
                         <Border Grid.Row="1"

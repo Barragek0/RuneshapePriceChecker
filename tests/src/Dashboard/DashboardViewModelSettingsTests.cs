@@ -32,6 +32,141 @@ public class DashboardViewModelSettingsTests
                   (before, after) => Assert.Equal(before.CurrentLeague, after.CurrentLeague));
     }
 
+    [Theory]
+    [InlineData("Standard")]
+    [InlineData("HC Old League")]
+    [InlineData("Old League")]
+    public void NewLeague_SwitchesOnceAndPreservesSubsequentChoice(string previous)
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { Pricing = new { League = previous, Other = "keep" } }));
+            var vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            var changed = vm.ApplyNewLeague("New League", previous);
+            Assert.Equal((previous, "New League"), changed);
+            Assert.Equal("New League", vm.CurrentLeague);
+            Assert.Contains("keep", File.ReadAllText(path));
+
+            vm.CurrentLeague = previous;
+            Assert.Null(vm.SaveSettings());
+            var reopened = new DashboardViewModel(path);
+            reopened.LoadSettings();
+            Assert.Null(reopened.ApplyNewLeague("New League", previous));
+            Assert.Equal(previous, reopened.CurrentLeague);
+            Assert.Equal((previous, "Later League"), reopened.ApplyNewLeague("Later League", previous));
+            Assert.Null(reopened.ApplyNewLeague("New League", "Later League"));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void SuccessiveFutureLeaguesEachSwitchOnceAfterPlayersChangeTheirSelection()
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, "{\"Pricing\":{\"League\":\"Standard\"}}");
+            foreach (string next in new[] { "First Future League", "Second Future League", "Third Future League" })
+            {
+                var vm = new DashboardViewModel(path);
+                vm.LoadSettings();
+                Assert.Equal(("Standard", next), vm.ApplyNewLeague(next, "Standard"));
+                vm.CurrentLeague = "Standard";
+                Assert.Null(vm.SaveSettings());
+                var reopened = new DashboardViewModel(path);
+                reopened.LoadSettings();
+                Assert.Null(reopened.ApplyNewLeague(next, "Standard"));
+                Assert.Equal("Standard", reopened.CurrentLeague);
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void ExistingCurrentLeague_IsRecordedWithoutNotification()
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, "{\"Pricing\":{\"League\":\"New League\"}}");
+            var vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            Assert.Null(vm.ApplyNewLeague("New League", "New League"));
+            Assert.Contains("SeenChallengeLeagues", File.ReadAllText(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void FreshInstall_SelectsCurrentLeagueWithoutNotification()
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, "{\"Pricing\":{\"League\":\"Runes of Aldur\",\"FirstLeagueCheckPending\":true}}");
+            var vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            Assert.Null(vm.ApplyNewLeague("New League", "Runes of Aldur"));
+            Assert.Equal("New League", vm.CurrentLeague);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void FreshInstall_OfflineFirstCheckRemainsPendingUntilSuccessfulCheck()
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, "{\"Pricing\":{\"League\":\"Runes of Aldur\",\"FirstLeagueCheckPending\":true}}");
+            var vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            Assert.Null(vm.ApplyNewLeague(null, "Runes of Aldur"));
+            Assert.Contains("FirstLeagueCheckPending", File.ReadAllText(path));
+            vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            Assert.Null(vm.ApplyNewLeague("New League", "Runes of Aldur"));
+            Assert.Equal("New League", vm.CurrentLeague);
+            Assert.DoesNotContain("FirstLeagueCheckPending", File.ReadAllText(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void FreshInstall_ManualChoiceBeforeFirstCheckGetsChangeNotification()
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, "{\"Pricing\":{\"League\":\"Runes of Aldur\",\"FirstLeagueCheckPending\":true}}");
+            var vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            vm.CurrentLeague = "Standard";
+            Assert.Null(vm.SaveSettings());
+            Assert.Equal(("Standard", "New League"), vm.ApplyNewLeague("New League", "Standard"));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void LeagueChangedWhileFetching_IsNotOverwritten()
+    {
+        var path = TempPath();
+        try
+        {
+            File.WriteAllText(path, "{\"Pricing\":{\"League\":\"Standard\"}}");
+            var vm = new DashboardViewModel(path);
+            vm.LoadSettings();
+            File.WriteAllText(path, "{\"Pricing\":{\"League\":\"Hardcore\"}}");
+            Assert.Null(vm.ApplyNewLeague("New League", "Standard"));
+            Assert.Contains("Hardcore", File.ReadAllText(path));
+            Assert.DoesNotContain("SeenChallengeLeagues", File.ReadAllText(path));
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void DisplayCurrency_RoundTrip_PreservesValue()
     {

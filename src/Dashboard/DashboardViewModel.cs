@@ -252,6 +252,8 @@ public sealed class DashboardViewModel(string configPath)
                 pricing["TradeVolumeMatchColor"] = TradeVolumeMatchColor;
                 pricing["TradeVolumeBanner"] = TradeVolumeBanner;
                 pricing["PricingSource"] = PricingSource;
+                if (!string.Equals(pricing.Str("League", "Runes of Aldur"), CurrentLeague, StringComparison.OrdinalIgnoreCase))
+                    _ = pricing.Remove("FirstLeagueCheckPending");
                 pricing["League"] = CurrentLeague;
                 pricing["DisplayCurrency"] = DisplayCurrency;
                 pricing["RedThreshold"] = RedThreshold;
@@ -286,6 +288,31 @@ public sealed class DashboardViewModel(string configPath)
         {
             return $"Save failed: {ex.Message}";
         }
+    }
+
+    internal (string Previous, string Current)? ApplyNewLeague(string? current, string initialLeague)
+    {
+        if (string.IsNullOrWhiteSpace(current) || !File.Exists(_configPath)) return null;
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(_configPath, Encoding.UTF8)) as JsonObject;
+            if (root?["Pricing"] is not JsonObject pricing) return null;
+            string saved = pricing.Str("League", "Runes of Aldur");
+            if (!string.Equals(saved, initialLeague, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(CurrentLeague, initialLeague, StringComparison.OrdinalIgnoreCase)) return null;
+            JsonArray seen = pricing["SeenChallengeLeagues"] as JsonArray ?? new JsonArray();
+            if (seen.Any(item => string.Equals(item?.GetValue<string>(), current, StringComparison.OrdinalIgnoreCase))) return null;
+            if (seen.Parent is null) pricing["SeenChallengeLeagues"] = seen;
+            seen.Add(current);
+            bool firstCheck = pricing.Val("FirstLeagueCheckPending", false);
+            _ = pricing.Remove("FirstLeagueCheckPending");
+            bool changed = !string.Equals(saved, current, StringComparison.OrdinalIgnoreCase);
+            if (changed) pricing["League"] = current;
+            File.WriteAllText(_configPath, root.ToJsonString(new() { WriteIndented = true }) + Environment.NewLine, Encoding.UTF8);
+            CurrentLeague = current;
+            return changed && !firstCheck ? (saved, current) : null;
+        }
+        catch { return null; }
     }
 
     public async Task<IReadOnlyList<string>> LoadLeaguesAsync()

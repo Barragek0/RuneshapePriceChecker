@@ -95,7 +95,9 @@ public static class AppSettingsBootstrapper
         var appSettingsPath = Path.Combine(configDir, "appsettings.json");
         if (!File.Exists(appSettingsPath))
         {
-            File.WriteAllText(appSettingsPath, DefaultAppSettingsJson + Environment.NewLine, Encoding.UTF8);
+            var fresh = JsonNode.Parse(DefaultAppSettingsJson)!;
+            fresh["Pricing"]!["FirstLeagueCheckPending"] = true;
+            File.WriteAllText(appSettingsPath, fresh.ToJsonString(new() { WriteIndented = true }) + Environment.NewLine, Encoding.UTF8);
             return;
         }
 

@@ -1793,25 +1793,37 @@ public sealed partial class DashboardWindow : Window
     {
         try
         {
-            var leagues = await LeagueListService.FetchLeaguesAsync();
+            string initialLeague = _vm.CurrentLeague;
+            var (leagues, current) = await LeagueListService.FetchWithCurrentAsync();
 
             await Dispatcher.InvokeAsync(() =>
             {
-                LeagueCombo.Items.Clear();
-                foreach (var league in leagues)
-                    _ = LeagueCombo.Items.Add(league);
-
-                for (var i = 0; i < LeagueCombo.Items.Count; i++)
+                var changed = _vm.ApplyNewLeague(current, initialLeague);
+                if (changed is { } change)
                 {
-                    if (string.Equals(LeagueCombo.Items[i] as string, _vm.CurrentLeague, StringComparison.OrdinalIgnoreCase))
-                    {
-                        LeagueCombo.SelectedIndex = i;
-                        return;
-                    }
+                    LeagueChangedText.Text = $"League changed from {change.Previous} to {change.Current}. You can change it in Settings.";
+                    LeagueChangedNotice.Visibility = Visibility.Visible;
                 }
+                _loading = true;
+                try
+                {
+                    LeagueCombo.Items.Clear();
+                    foreach (var league in leagues)
+                        _ = LeagueCombo.Items.Add(league);
 
-                _ = LeagueCombo.Items.Add(_vm.CurrentLeague);
-                LeagueCombo.SelectedIndex = LeagueCombo.Items.Count - 1;
+                    for (var i = 0; i < LeagueCombo.Items.Count; i++)
+                    {
+                        if (string.Equals(LeagueCombo.Items[i] as string, _vm.CurrentLeague, StringComparison.OrdinalIgnoreCase))
+                        {
+                            LeagueCombo.SelectedIndex = i;
+                            return;
+                        }
+                    }
+
+                    _ = LeagueCombo.Items.Add(_vm.CurrentLeague);
+                    LeagueCombo.SelectedIndex = LeagueCombo.Items.Count - 1;
+                }
+                finally { _loading = false; }
             });
         }
         catch
@@ -1823,6 +1835,9 @@ public sealed partial class DashboardWindow : Window
             });
         }
     }
+
+    private void DismissLeagueChanged_Click(object sender, RoutedEventArgs e)
+        => LeagueChangedNotice.Visibility = Visibility.Collapsed;
 
     private void ScanIntervalBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
