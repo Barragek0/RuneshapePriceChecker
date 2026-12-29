@@ -47,6 +47,22 @@ public class OcrImagePreprocessorTests
     }
 
     [Fact]
+    public void HdrLuminance_AllowsBrighterTextWhileDefaultFiltersIt()
+    {
+        using var input = new Bitmap(30, 30, PixelFormat.Format24bppRgb);
+        using (var graphics = Graphics.FromImage(input))
+        {
+            graphics.Clear(Color.White);
+            using var brush = new SolidBrush(Color.FromArgb(160, 160, 160));
+            graphics.FillRectangle(brush, 12, 12, 6, 6);
+        }
+        using var normal = OcrImagePreprocessor.PreprocessForOcr(input, new OcrOptions());
+        using var hdr = OcrImagePreprocessor.PreprocessForOcr(input, new OcrOptions { HdrMode = true, TextColorTolerance = 50, TextColorMaxLuminance = 200 });
+        Assert.Equal(255, normal.GetPixel(14, 14).R);
+        Assert.Equal(0, hdr.GetPixel(14, 14).R);
+    }
+
+    [Fact]
     public void KeepBlackAndNeighbors_AllWhite_ReturnsAllWhite()
     {
         using var input = new Bitmap(10, 10, PixelFormat.Format24bppRgb);

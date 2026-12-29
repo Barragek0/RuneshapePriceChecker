@@ -35,6 +35,7 @@ public class DashboardViewModelSettingsTests
     [Theory]
     [InlineData("Standard")]
     [InlineData("HC Old League")]
+    [InlineData("HC New League")]
     [InlineData("Old League")]
     public void NewLeague_SwitchesOnceAndPreservesSubsequentChoice(string previous)
     {
@@ -94,6 +95,7 @@ public class DashboardViewModelSettingsTests
             var vm = new DashboardViewModel(path);
             vm.LoadSettings();
             Assert.Null(vm.ApplyNewLeague("New League", "New League"));
+            Assert.Equal("New League", vm.CurrentLeague);
             Assert.Contains("SeenChallengeLeagues", File.ReadAllText(path));
         }
         finally { File.Delete(path); }

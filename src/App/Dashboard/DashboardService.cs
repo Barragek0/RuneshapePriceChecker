@@ -79,11 +79,14 @@ public sealed class DashboardService(DashboardLogSink sink, DebugMetricsCollecto
         // Auto-detect OCR language from the game's config file so the app
         // picks up language changes made in-game since the last launch.
         Poe2ConfigFile.StartWatching();
+        Window.SetDetectedHdrMode(Poe2ConfigFile.Hdr);
         var gameLang = Poe2ConfigFile.Language;
         if (gameLang is not null)
             Window.SetGameLanguage(gameLang, ItemNameTranslator.IsLanguageSupported(gameLang));
         Poe2ConfigFile.ConfigChanged += () =>
         {
+            var hdr = Poe2ConfigFile.Hdr;
+            _ = Window.Dispatcher.InvokeAsync(() => Window.SetDetectedHdrMode(hdr));
             var effective = Poe2ConfigFile.Language ?? "eng";
             var current = Window.GameLanguage;
             if (!string.Equals(effective, current, StringComparison.OrdinalIgnoreCase))

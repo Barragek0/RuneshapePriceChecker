@@ -29,6 +29,7 @@ public sealed class DashboardViewModel(string configPath)
     public bool TradeVolumeMatchColor { get; set; } = true;
     public bool TradeVolumeBanner { get; set; } = true;
     public bool DebugOverlay { get; set; }
+    public bool HdrMode { get; set; }
     public Dictionary<string, bool> DebugOverlayElements { get; } = new(StringComparer.Ordinal)
     {
         ["CaptureFrame"] = true,
@@ -145,6 +146,7 @@ public sealed class DashboardViewModel(string configPath)
             if (root["OCR"] is JsonNode ocr)
             {
                 DebugOverlay = ocr.Val("DebugOverlay", false);
+                HdrMode = ocr.Val("HdrMode", false);
                 if (ocr["DebugOverlayElements"] is JsonObject elements)
                     foreach (var key in DebugOverlayElements.Keys.ToArray())
                         DebugOverlayElements[key] = elements.Val(key, true);
@@ -264,6 +266,9 @@ public sealed class DashboardViewModel(string configPath)
             if (rootObj["OCR"] is JsonObject ocr)
             {
                 ocr["DebugOverlay"] = DebugOverlay;
+                if (ocr.Val("HdrMode", false) != HdrMode)
+                    SetHdrValues(ocr, HdrMode);
+                ocr["HdrMode"] = HdrMode;
                 if (ocr["DebugOverlayElements"] is not JsonObject elements)
                     ocr["DebugOverlayElements"] = elements = new JsonObject();
                 foreach (var (key, value) in DebugOverlayElements)
@@ -288,6 +293,47 @@ public sealed class DashboardViewModel(string configPath)
         {
             return $"Save failed: {ex.Message}";
         }
+    }
+
+    internal bool ApplyDetectedHdr(bool? detected)
+    {
+        if (detected is null || !File.Exists(_configPath)) return false;
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(_configPath, Encoding.UTF8)) as JsonObject;
+            if (root?["OCR"] is not JsonObject ocr) return false;
+            if (ocr["LastDetectedGameHdr"] is JsonValue last && last.TryGetValue<bool>(out bool previous) && previous == detected.Value)
+                return false;
+            bool changed = HdrMode != detected.Value;
+            ocr["LastDetectedGameHdr"] = detected.Value;
+            SetHdrValues(ocr, detected.Value);
+            File.WriteAllText(_configPath, root.ToJsonString(new() { WriteIndented = true }) + Environment.NewLine, Encoding.UTF8);
+            HdrMode = detected.Value;
+            return changed;
+        }
+        catch { return false; }
+    }
+
+    internal bool SetManualHdr(bool enabled)
+    {
+        if (!File.Exists(_configPath)) return false;
+        try
+        {
+            var root = JsonNode.Parse(File.ReadAllText(_configPath, Encoding.UTF8)) as JsonObject;
+            if (root?["OCR"] is not JsonObject ocr) return false;
+            SetHdrValues(ocr, enabled);
+            File.WriteAllText(_configPath, root.ToJsonString(new() { WriteIndented = true }) + Environment.NewLine, Encoding.UTF8);
+            HdrMode = enabled;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static void SetHdrValues(JsonObject ocr, bool enabled)
+    {
+        ocr["HdrMode"] = enabled;
+        ocr["TextColorTolerance"] = enabled ? 50 : 47;
+        ocr["TextColorMaxLuminance"] = enabled ? 200 : 145;
     }
 
     internal (string Previous, string Current)? ApplyNewLeague(string? current, string initialLeague)

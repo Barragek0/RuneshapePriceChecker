@@ -113,6 +113,7 @@ Most settings can be changed from the in-app Settings window (click the gear ico
 		"SaveDebugImages": false,
 		"DebugImageIntervalSeconds": 15,
 		"DebugOverlay": false,
+		"HdrMode": false,
 		"HideDebugOverlayWhenInterfaceNotDetected": false,
 		"ScanIntervalMs": 100,
 		"OverlayScale": null,
@@ -179,6 +180,7 @@ Most settings can be changed from the in-app Settings window (click the gear ico
 | `SaveDebugImages` | bool | `false` | Save captured and processed OCR images to `debug-images/` |
 | `DebugImageIntervalSeconds` | number (1–30) | `15` | How often to save debug images when enabled |
 | `DebugOverlay` | bool | `false` | Show the capture-bounds overlay on screen |
+| `HdrMode` | bool | `false` | Adjust OCR text detection for HDR. Follows the game's HDR setting; a manual override remains until the game setting changes. |
 | `HideDebugOverlayWhenInterfaceNotDetected` | bool | `false` | Hide the overlay when the league panel isn't detected |
 | `ScanIntervalMs` | number (50–200) | `100` | Milliseconds between OCR scan cycles |
 | `OverlayScale` | float or null | `null` | Scale factor for overlay text (e.g. `1.5` for 150% size). Set via the slider in Settings. |

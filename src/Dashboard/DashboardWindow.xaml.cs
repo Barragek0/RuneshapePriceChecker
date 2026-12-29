@@ -114,6 +114,7 @@ public sealed partial class DashboardWindow : Window
     private readonly double _baseWindowHeight = 702;
     private const double DebugPanelWidth = 440;
     private bool _loading;
+    private readonly bool _hdrReady;
     private enum ContentState { Log, Settings, Changelog }
     private ContentState _previousContentState = ContentState.Log;
 
@@ -243,6 +244,7 @@ public sealed partial class DashboardWindow : Window
         PopulateCaptureModeCombo();
         _vm.LoadSettings();
         SyncUiFromViewModel();
+        _hdrReady = true;
         UpdatePricingSourceWarning();
         // Don't re-register the background service on startup — it's only needed
         // to launch the app when PoE2 starts. Since the app is already running,
@@ -413,6 +415,7 @@ public sealed partial class DashboardWindow : Window
         OrangeThresholdBox.Text = _vm.OrangeThreshold.ToString(CultureInfo.InvariantCulture);
         GreenThresholdBox.Text = _vm.GreenThreshold.ToString(CultureInfo.InvariantCulture);
         DebugOverlayCheck.IsChecked = _vm.DebugOverlay;
+        HdrModeCheck.IsChecked = _vm.HdrMode;
         foreach (var checkbox in DebugOverlayElementsPanel.Children.OfType<CheckBox>())
             if (checkbox.Tag is string key && _vm.DebugOverlayElements.TryGetValue(key, out var enabled))
                 checkbox.IsChecked = enabled;
@@ -473,6 +476,7 @@ public sealed partial class DashboardWindow : Window
         _ = decimal.TryParse(OrangeThresholdBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var orange); _vm.OrangeThreshold = orange;
         _ = decimal.TryParse(GreenThresholdBox.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var green); _vm.GreenThreshold = green;
         _vm.DebugOverlay = DebugOverlayCheck.IsChecked == true;
+        _vm.HdrMode = HdrModeCheck.IsChecked == true;
         foreach (var checkbox in DebugOverlayElementsPanel.Children.OfType<CheckBox>())
             if (checkbox.Tag is string key) _vm.DebugOverlayElements[key] = checkbox.IsChecked == true;
         _vm.HideDebugOverlayWhenInterfaceNotDetected = HideDebugOverlayCheck.IsChecked == true;
@@ -2154,6 +2158,24 @@ public sealed partial class DashboardWindow : Window
             // If thresholds are invalid, don't save — validation highlighting stays visible
 
         }));
+    }
+
+    private void HdrModeCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !_hdrReady) return;
+        if (_vm.SetManualHdr(HdrModeCheck.IsChecked == true)) return;
+        _loading = true;
+        try { HdrModeCheck.IsChecked = _vm.HdrMode; }
+        finally { _loading = false; }
+        _sink.Emit("Could not save HDR Mode.", "red");
+    }
+
+    internal void SetDetectedHdrMode(bool? detected)
+    {
+        if (!_vm.ApplyDetectedHdr(detected)) return;
+        _loading = true;
+        try { HdrModeCheck.IsChecked = _vm.HdrMode; }
+        finally { _loading = false; }
     }
 
     private void DebugOverlayCheck_Changed(object sender, RoutedEventArgs e)

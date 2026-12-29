@@ -58,6 +58,7 @@ public static class AppSettingsBootstrapper
         "EnableImagePreprocessing": true,
         "BinarizationThreshold": 145,
         "EnableTextColorFiltering": true,
+        "HdrMode": false,
         "TextColorTargetR": 50,
         "TextColorTargetG": 42,
         "TextColorTargetB": 34,

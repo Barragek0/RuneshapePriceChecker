@@ -11,6 +11,7 @@ public sealed class OcrOptions
     [Range(0, 255)]
     public int BinarizationThreshold { get; set; } = 145;
     public bool EnableTextColorFiltering { get; set; } = true;
+    public bool HdrMode { get; set; }
     [Range(0, 255)]
     public int TextColorTargetR { get; set; } = 50;
     [Range(0, 255)]

@@ -1940,17 +1940,25 @@
                                             </StackPanel>
                                         </Grid>
 
-                                        <CheckBox x:Name="DebugOverlayCheck"
-                                                  Margin="14,10,0,0"
-                                                  Checked="DebugOverlayCheck_Changed"
-                                                  Unchecked="DebugOverlayCheck_Changed">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="Show debug overlay"
-                                                           VerticalAlignment="Center"/>
-                                                <TextBlock Style="{StaticResource TooltipIcon}"
-                                                           ToolTip="Show a semi-transparent overlay marking the OCR capture region, detected item rows, and cursor position"/>
-                                            </StackPanel>
-                                        </CheckBox>
+                                        <StackPanel Orientation="Horizontal" Margin="14,10,0,0">
+                                            <CheckBox x:Name="DebugOverlayCheck"
+                                                      Checked="DebugOverlayCheck_Changed"
+                                                      Unchecked="DebugOverlayCheck_Changed">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="Show debug overlay" VerticalAlignment="Center"/>
+                                                    <TextBlock Style="{StaticResource TooltipIcon}"
+                                                               ToolTip="Show a semi-transparent overlay marking the OCR capture region, detected item rows, and cursor position"/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <CheckBox x:Name="HdrModeCheck" Margin="16,0,0,0"
+                                                      Checked="HdrModeCheck_Changed" Unchecked="HdrModeCheck_Changed">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="HDR Mode" VerticalAlignment="Center"/>
+                                                    <TextBlock Style="{StaticResource TooltipIcon}"
+                                                               ToolTip="Adjust text detection for HDR. Follows the game's HDR setting, but can be changed manually."/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                        </StackPanel>
                                         <StackPanel x:Name="DebugOverlayElementsPanel"
                                                 Margin="20,4,0,0"
                                                 Visibility="Collapsed">

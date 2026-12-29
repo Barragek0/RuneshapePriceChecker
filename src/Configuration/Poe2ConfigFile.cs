@@ -154,13 +154,8 @@ public static class Poe2ConfigFile
                 _logger?.LogDebug("PoE2 config watcher already running.");
                 return;
             }
-            var configPath = ResolveConfigPath();
-            if (configPath is null)
-            {
-                _logger?.LogDebug("No PoE2 config file found — config change watching disabled.");
-                return;
-            }
-
+            var configPath = ResolveConfigPath() ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), RelativeConfigPath);
             var dir = Path.GetDirectoryName(configPath);
             if (dir is null || !Directory.Exists(dir))
             {
@@ -171,10 +166,13 @@ public static class Poe2ConfigFile
             _logger?.LogDebug("Watching PoE2 config file: {Path}", SanitizePath(configPath));
             _watcher = new FileSystemWatcher(dir, "poe2_production_Config.ini")
             {
-                NotifyFilter = NotifyFilters.LastWrite,
-                EnableRaisingEvents = true
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName
             };
             _watcher.Changed += OnConfigFileChanged;
+            _watcher.Created += OnConfigFileChanged;
+            _watcher.Renamed += OnConfigFileChanged;
+            InvalidateCache();
+            _watcher.EnableRaisingEvents = true;
         }
 
 
@@ -297,6 +295,21 @@ public static class Poe2ConfigFile
             return null;
         }
     }
+    public static bool? Hdr => ParseHdr(ReadAllText());
+
+    internal static bool? ParseHdr(string? text)
+    {
+        if (text is null) return null;
+        foreach (var line in text.AsSpan().EnumerateLines())
+        {
+            var trimmed = line.Trim();
+            var equals = trimmed.IndexOf('=');
+            if (equals < 0 || !trimmed[..equals].Trim().Equals("hdr", StringComparison.OrdinalIgnoreCase)) continue;
+            return bool.TryParse(trimmed[(equals + 1)..].Trim(), out bool enabled) && enabled;
+        }
+        return false;
+    }
+
     public static bool IsFullscreen
     {
         get
