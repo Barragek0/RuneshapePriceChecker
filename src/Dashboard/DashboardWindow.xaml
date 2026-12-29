@@ -1940,8 +1940,13 @@
                                             </StackPanel>
                                         </Grid>
 
-                                        <StackPanel Orientation="Horizontal" Margin="14,10,0,0">
+                                        <Grid Margin="0,10,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
                                             <CheckBox x:Name="DebugOverlayCheck"
+                                                      Margin="28,0,0,6"
                                                       Checked="DebugOverlayCheck_Changed"
                                                       Unchecked="DebugOverlayCheck_Changed">
                                                 <StackPanel Orientation="Horizontal">
@@ -1950,7 +1955,7 @@
                                                                ToolTip="Show a semi-transparent overlay marking the OCR capture region, detected item rows, and cursor position"/>
                                                 </StackPanel>
                                             </CheckBox>
-                                            <CheckBox x:Name="HdrModeCheck" Margin="16,0,0,0"
+                                            <CheckBox x:Name="HdrModeCheck" Grid.Column="1" Margin="14,0,0,6"
                                                       Checked="HdrModeCheck_Changed" Unchecked="HdrModeCheck_Changed">
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="HDR Mode" VerticalAlignment="Center"/>
@@ -1958,7 +1963,7 @@
                                                                ToolTip="Adjust text detection for HDR. Follows the game's HDR setting, but can be changed manually."/>
                                                 </StackPanel>
                                             </CheckBox>
-                                        </StackPanel>
+                                        </Grid>
                                         <StackPanel x:Name="DebugOverlayElementsPanel"
                                                 Margin="20,4,0,0"
                                                 Visibility="Collapsed">
