@@ -34,6 +34,7 @@ var reporter = SentryCrashReporter.Start(new SentryCrashReporterOptions(
     databasePath,
     handlerPath,
     logPath, logPath + ".previous", CrashLogger.CurrentManagedCrashPath, contextPath));
+CrashLogger.CrashReportWritten = reporter.AttachCrashReport;
 Console.Error.WriteLine($"Sentry enabled: {reporter.IsEnabled}");
 
 // Flush so all output up to the crash point is visible
@@ -66,6 +67,17 @@ switch (crashType)
 
     case "managed-unhandled":
         throw new InvalidOperationException("CrashSimulator managed unhandled exception");
+
+    case "managed-recorded":
+        File.WriteAllText(logPath, "CrashSimulator latest diagnostic log\n");
+        File.WriteAllText(logPath + ".previous", "CrashSimulator latest previous log\n");
+        File.WriteAllText(contextPath, "{\"simulator\":\"latest\"}\n");
+        try { throw new InvalidOperationException("CrashSimulator managed unhandled exception"); }
+        catch (Exception ex)
+        {
+            CrashLogger.WriteCrash("CrashSimulator caught before rethrow", ex);
+            throw;
+        }
 
     case "fail-fast":
         Environment.FailFast("CrashSimulator fail-fast exception");

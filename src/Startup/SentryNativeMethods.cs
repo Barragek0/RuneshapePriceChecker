@@ -123,6 +123,11 @@ internal sealed class SentryCrashReporter : IDisposable
 
     internal bool IsEnabled => Initialized;
 
+    internal void AttachCrashReport(string path)
+    {
+        if (Initialized) Attach(path);
+    }
+
     internal static SentryCrashReporter Start(SentryCrashReporterOptions options)
     {
         if (!options.Enabled)

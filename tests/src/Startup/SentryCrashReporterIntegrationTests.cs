@@ -86,7 +86,7 @@ public sealed class SentryCrashReporterIntegrationTests
         var root = CreateTestRoot();
         try
         {
-            var crashed = RunSimulator("managed-unhandled", root, OfflineDsn);
+            var crashed = RunSimulator("managed-recorded", root, OfflineDsn);
             Assert.NotEqual(0, crashed.ExitCode);
             Assert.Single(FindDumps(root));
 
@@ -98,14 +98,45 @@ public sealed class SentryCrashReporterIntegrationTests
 
             Assert.Equal(0, restarted.ExitCode);
             Assert.Contains("Sentry enabled: True", restarted.Error, StringComparison.Ordinal);
-            Assert.Contains("MDMP", upload, StringComparison.Ordinal);
-            Assert.Contains("simulator-log.txt", upload, StringComparison.Ordinal);
-            Assert.Contains("simulator-context.json", upload, StringComparison.Ordinal);
+            AssertCrashAttachments(upload);
         }
         finally
         {
             TryDeleteDirectory(root);
         }
+    }
+
+    [Fact]
+    public async Task ManagedCrash_UploadsLatestAttachmentsImmediately()
+    {
+        var root = CreateTestRoot();
+        try
+        {
+            using var receiver = new LoopbackHttpReceiver();
+            var dsn = $"http://0123456789abcdef0123456789abcdef@127.0.0.1:{receiver.Port}/1";
+            var crashed = RunSimulator("managed-recorded", root, dsn);
+            var request = await receiver.WaitForRequestAsync(TimeSpan.FromSeconds(10));
+
+            Assert.NotEqual(0, crashed.ExitCode);
+            AssertCrashAttachments(Encoding.Latin1.GetString(DecodeRequestBody(request)));
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+    }
+
+    private static void AssertCrashAttachments(string upload)
+    {
+        Assert.Contains("MDMP", upload, StringComparison.Ordinal);
+        Assert.Contains("simulator-log.txt", upload, StringComparison.Ordinal);
+        Assert.Contains("simulator-context.json", upload, StringComparison.Ordinal);
+        Assert.Contains("CrashSimulator latest diagnostic log", upload, StringComparison.Ordinal);
+        Assert.Contains("CrashSimulator latest previous log", upload, StringComparison.Ordinal);
+        Assert.Contains("{\"simulator\":\"latest\"}", upload, StringComparison.Ordinal);
+        Assert.Contains("managed-crash.txt", upload, StringComparison.Ordinal);
+        Assert.Contains("CrashSimulator managed unhandled exception", upload, StringComparison.Ordinal);
+        Assert.Matches(@"\d{8}-\d{6}\.\d{3}-crash\.txt", upload);
     }
 
     private static SimulatorResult RunSimulator(string crashType, string root, string dsn)

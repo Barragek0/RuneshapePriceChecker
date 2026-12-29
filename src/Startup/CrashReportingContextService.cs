@@ -16,6 +16,7 @@ internal sealed class CrashReportingContextService(
     private readonly string _path = SentryPaths.ContextPath;
     private readonly List<IDisposable> _subscriptions = [];
     private readonly object _gate = new();
+    private System.Threading.Timer? _refreshTimer;
     private bool _disposed;
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -24,21 +25,31 @@ internal sealed class CrashReportingContextService(
         AddSubscription(appOptions.OnChange(_ => Refresh()));
         AddSubscription(ocrOptions.OnChange(_ => Refresh()));
         AddSubscription(pricingOptions.OnChange(_ => Refresh()));
+        _refreshTimer = new System.Threading.Timer(_ => Refresh(), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    private void Refresh()
+    internal void RefreshForCrash()
+    {
+        if (!Monitor.TryEnter(_gate)) return;
+        try { Refresh(allowDisposed: true); }
+        finally { Monitor.Exit(_gate); }
+    }
+
+    private void Refresh(bool allowDisposed = false)
     {
         lock (_gate)
         {
-            if (_disposed) return;
+            if (_disposed && !allowDisposed) return;
             try
             {
                 var app = appOptions.CurrentValue;
                 var ocr = ocrOptions.CurrentValue;
-                var pricing = pricingOptions.CurrentValue;
+                PricingCacheOptions? pricing;
+                try { pricing = pricingOptions.CurrentValue; }
+                catch (OptionsValidationException) { pricing = null; }
                 var context = new
                 {
                     schemaVersion = 1,
@@ -60,8 +71,8 @@ internal sealed class CrashReportingContextService(
                     ocrPreprocessing = ocr.EnableImagePreprocessing,
                     ocrEngineMode = ocr.OcrEngineMode,
                     ocrScanIntervalMilliseconds = ocr.ScanIntervalMs,
-                    pricingSource = pricing.PricingSource,
-                    league = pricing.League
+                    pricingSource = pricing?.PricingSource,
+                    league = pricing?.League
                 };
 
                 var directory = Path.GetDirectoryName(_path)!;
@@ -94,6 +105,7 @@ internal sealed class CrashReportingContextService(
         {
             if (_disposed) return;
             _disposed = true;
+            _refreshTimer?.Dispose();
             foreach (var subscription in _subscriptions)
                 subscription.Dispose();
             _subscriptions.Clear();

@@ -10,9 +10,10 @@ namespace RuneshapePriceChecker.Startup;
 internal static class CrashLogger
 {
     private static readonly string LogDir = Path.Combine(AppContext.BaseDirectory, "logs");
-    public static string CurrentManagedCrashPath => Path.Combine(LogDir, "managed-crash.txt");
+    public static string CurrentManagedCrashPath => Path.Combine(LogDir, SentryPaths.SessionId, "managed-crash.txt");
     private static readonly object SyncLock = new();
     private static volatile bool _hasCrashed;
+    internal static Action<string>? CrashReportWritten { get; set; }
 
     internal static volatile LogLevel MinimumLogLevel = LogLevel.Information;
 
@@ -104,10 +105,17 @@ internal static class CrashLogger
             if (_hasCrashed) return;
             _hasCrashed = true;
             _ = Directory.CreateDirectory(LogDir);
-            WriteLog(GenerateCrashLogPath(), title, "Crash Report", ex, sourceFile, caller);
-            var pendingPath = CurrentManagedCrashPath + ".tmp";
-            WriteLog(pendingPath, title, "Crash Report", ex, sourceFile, caller);
-            try { File.Move(pendingPath, CurrentManagedCrashPath, overwrite: true); } catch { }
+            var crashPath = GenerateCrashLogPath();
+            WriteLog(crashPath, title, "Crash Report", ex, sourceFile, caller);
+            try
+            {
+                _ = Directory.CreateDirectory(Path.GetDirectoryName(CurrentManagedCrashPath)!);
+                var pendingPath = CurrentManagedCrashPath + ".tmp";
+                WriteLog(pendingPath, title, "Crash Report", ex, sourceFile, caller);
+                File.Move(pendingPath, CurrentManagedCrashPath, overwrite: true);
+            }
+            catch { }
+            try { if (File.Exists(crashPath)) CrashReportWritten?.Invoke(crashPath); } catch { }
         }
     }
 
