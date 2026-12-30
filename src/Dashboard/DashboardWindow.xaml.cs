@@ -1805,7 +1805,7 @@ public sealed partial class DashboardWindow : Window
                 var changed = _vm.ApplyNewLeague(current, initialLeague);
                 if (changed is { } change)
                 {
-                    LeagueChangedText.Text = $"League changed from {change.Previous} to {change.Current}. You can change it in Settings.";
+                    LeagueChangedText.Text = $"Newly discovered league: {change.Current}. This will be used from now on for prices.";
                     LeagueChangedNotice.Visibility = Visibility.Visible;
                 }
                 _loading = true;

@@ -130,14 +130,23 @@ public sealed class DashboardService(DashboardLogSink sink, DebugMetricsCollecto
 
     private string _lastStatusText = "";
     private string _lastStatusColor = "";
+    private readonly object _statusLock = new();
 
     public void SetStatus(string text, string color)
     {
-        if (text == _lastStatusText && color == _lastStatusColor)
-            return;
-        _lastStatusText = text;
-        _lastStatusColor = color;
-        _ = (Window?.Dispatcher.InvokeAsync(() => Window.SetStatus(text, color)));
+        lock (_statusLock)
+        {
+            if (text == _lastStatusText && color == _lastStatusColor) return;
+            _lastStatusText = text;
+            _lastStatusColor = color;
+            _ = (Window?.Dispatcher.InvokeAsync(() => Window.SetStatus(text, color)));
+        }
+    }
+
+    public void ClearPricingFailure()
+    {
+        lock (_statusLock)
+            if (_lastStatusText == "Failed to fetch prices") SetStatus("Prices updated", "green");
     }
 
     public void LogError(string message)

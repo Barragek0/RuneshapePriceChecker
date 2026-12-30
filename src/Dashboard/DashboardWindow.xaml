@@ -58,6 +58,15 @@
         <SolidColorBrush x:Key="GreenBtnBrush"
                          Color="#118C5C"/>
 
+        <Style x:Key="NoticeStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SurfaceAltBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Margin" Value="8,8,8,0"/>
+            <Setter Property="Padding" Value="12,8"/>
+        </Style>
+
         <Style TargetType="ToolTip">
             <Setter Property="ToolTipService.InitialShowDelay"
                     Value="250"/>
@@ -800,13 +809,17 @@
                         </Grid.RowDefinitions>
 
                         <StackPanel Grid.Row="0">
+                            <!-- Newly discovered league -->
                             <Border x:Name="LeagueChangedNotice"
-                                    Visibility="Collapsed"
-                                    Background="#1E2A37"
-                                    Padding="12,8">
+                                    Style="{StaticResource NoticeStyle}"
+                                    Visibility="Collapsed">
                                 <DockPanel LastChildFill="True">
-                                    <Button DockPanel.Dock="Right" Content="&#x00D7;" Width="24" Height="24"
-                                            ToolTip="Dismiss" Click="DismissLeagueChanged_Click"/>
+                                    <Button DockPanel.Dock="Right" Width="28" Height="28" Margin="8,0,0,0"
+                                            Style="{StaticResource IconButtonStyle}" Background="Transparent" BorderThickness="0"
+                                            AutomationProperties.Name="Dismiss league notification"
+                                            ToolTip="Dismiss" Click="DismissLeagueChanged_Click">
+                                        <TextBlock Text="&#x2715;" Foreground="{StaticResource TextSecondary}" FontSize="14"/>
+                                    </Button>
                                     <TextBlock x:Name="LeagueChangedText" Foreground="{StaticResource TextPrimary}"
                                                FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                 </DockPanel>
@@ -814,9 +827,8 @@
                             <!-- OCR language pack warning bar -->
                             <Border
                                     x:Name="OcrLanguageWarning"
-                                    Visibility="Collapsed"
-                                    Background="#2A1E1E"
-                                    Padding="12,8">
+                                    Style="{StaticResource NoticeStyle}"
+                                    Visibility="Collapsed">
                                 <TextBlock Foreground="{StaticResource RedBrush}"
                                            FontSize="12"
                                            TextWrapping="Wrap">
@@ -845,9 +857,8 @@
                             <!-- Unsupported language warning bar -->
                             <Border
                                     x:Name="OcrUnsupportedLanguageWarning"
-                                    Visibility="Collapsed"
-                                    Background="#2A1E1E"
-                                    Padding="12,8">
+                                    Style="{StaticResource NoticeStyle}"
+                                    Visibility="Collapsed">
                                 <TextBlock Foreground="{StaticResource RedBrush}"
                                            FontSize="12"
                                            TextWrapping="Wrap">

@@ -273,11 +273,13 @@ public sealed class InMemoryPricingCache(
         if (!string.Equals(_loadedLeague, league, StringComparison.OrdinalIgnoreCase))
             _ready = false;
         var latest = await pricingSource.FetchPricesAsync(league, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         if (!string.Equals(league, pricingOptions.CurrentValue.League, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The league changed while prices were being fetched.");
 
         lock (_cacheSync)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             _exactPrices.Clear();
             _fallbackPrices.Clear();
             _itemQuantities.Clear();
