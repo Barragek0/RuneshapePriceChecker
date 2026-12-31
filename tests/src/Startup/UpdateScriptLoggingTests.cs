@@ -45,6 +45,7 @@ public class UpdateScriptLoggingTests
             using (File.Open(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 var log = RunScript(root, zip);
+                Assert.True(log.Contains("Archive extracted.", StringComparison.Ordinal), $"Archive extraction failed. Updater log:\n{log}");
                 Assert.Contains("Copying file 1 of 1", log);
                 Assert.Contains("Update failed at copy files", log);
                 Assert.Contains("locked.txt", log);
@@ -56,8 +57,10 @@ public class UpdateScriptLoggingTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    [Fact]
-    public void Script_CopiesFilesAndRecordsRestartRequest()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Script_CopiesFilesAndRecordsRestartRequest(bool conflictingModule)
     {
         var root = CreateRoot();
         try
@@ -71,7 +74,18 @@ public class UpdateScriptLoggingTests
             }
             var marker = Path.Combine(root, "install", UpdateChecker.UpdateMarkerName);
             File.WriteAllText(marker, "pending");
-            var log = RunScript(root, zip);
+            string? modulePath = null;
+            if (conflictingModule)
+            {
+                modulePath = Path.Combine(root, "modules");
+                var module = Path.Combine(modulePath, "Microsoft.PowerShell.Archive");
+                Directory.CreateDirectory(module);
+                File.WriteAllText(Path.Combine(module, "Microsoft.PowerShell.Archive.psm1"),
+                    "function Expand-Archive { throw 'Conflicting archive module was loaded' }; Export-ModuleMember -Function Expand-Archive");
+            }
+            var log = RunScript(root, zip, modulePath);
+            Assert.True(log.Contains("Archive extracted.", StringComparison.Ordinal), $"Archive extraction failed. Updater log:\n{log}");
+            Assert.Contains("Archive module:", log);
             Assert.Contains("Files to copy: 2", log);
             Assert.Contains("Copied file 2 of 2", log);
             Assert.Contains("Restart requested", log);
@@ -90,7 +104,7 @@ public class UpdateScriptLoggingTests
         return root;
     }
 
-    private static string RunScript(string root, string zip)
+    private static string RunScript(string root, string zip, string? modulePath = null)
     {
         var install = Path.Combine(root, "install");
         var log = Path.Combine(install, "logs", "test-update.txt");
@@ -98,6 +112,8 @@ public class UpdateScriptLoggingTests
         File.WriteAllText(log, "Preparing update\n");
         File.WriteAllText(script, UpdateChecker.CreateUpdateScript(zip, Path.Combine(root, "stage"), install, script, log, Environment.ProcessId));
         var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
+        if (modulePath is not null)
+            start.Environment["PSModulePath"] = modulePath + Path.PathSeparator + Environment.GetEnvironmentVariable("PSModulePath");
         start.ArgumentList.Add("-NoProfile");
         start.ArgumentList.Add("-ExecutionPolicy");
         start.ArgumentList.Add("Bypass");

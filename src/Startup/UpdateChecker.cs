@@ -149,9 +149,13 @@ internal sealed class UpdateChecker(
             Write-UpdateLog ('Archive: {{0}}; staging: {{1}}; install: {{2}}.' -f '{escapedZip}', '{escapedStage}', '{escapedInstall}')
             Start-Sleep -Seconds 2
             Write-UpdateLog ('App process still running after wait: {{0}}.' -f [bool](Get-Process -Id {appProcessId} -ErrorAction SilentlyContinue))
+            $stage = 'load archive module'
+            Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Archive\Microsoft.PowerShell.Archive.psd1') -Force
+            $archiveModule = Get-Module Microsoft.PowerShell.Archive
+            Write-UpdateLog ('Archive module: {{0}}; version={{1}}.' -f $archiveModule.Path, $archiveModule.Version)
             $stage = 'extract archive'
             Write-UpdateLog 'Extracting update archive.'
-            Expand-Archive -Path '{escapedZip}' -DestinationPath '{escapedStage}' -Force
+            Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath '{escapedZip}' -DestinationPath '{escapedStage}' -Force
             Write-UpdateLog 'Archive extracted.'
             Remove-Item '{escapedZip}' -Force -ErrorAction SilentlyContinue
             $stage = 'enumerate files'
