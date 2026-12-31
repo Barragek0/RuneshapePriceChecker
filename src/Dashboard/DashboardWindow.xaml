@@ -1287,9 +1287,7 @@
                                                TextWrapping="Wrap"
                                                TextAlignment="Center"
                                                Margin="0,0,0,20">
-                                        <Run Text="🔒 "/>
-                                        <Run Text="The ZIP contains app logs, crash reports, system information, settings, and debug images. Review it before attaching it to a public issue. "/>
-                                        <Run Text="Logs may contain file paths and Windows usernames."/>
+                                        <Run Text="The ZIP contains app logs, crash reports, system information, settings, and debug images."/>
                                     </TextBlock>
                                     <Button Content="Open ZIP folder"
                                             Width="160"

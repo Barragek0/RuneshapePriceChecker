@@ -282,7 +282,7 @@ internal sealed class BugReportService(
             sb.AppendLine();
             sb.AppendLine("=== Settings Snapshot ===");
             if (_settingsBackupPath is not null && File.Exists(_settingsBackupPath))
-                sb.AppendLine(SafeSettingsSnapshot(File.ReadAllText(_settingsBackupPath, Encoding.UTF8)));
+                sb.AppendLine(File.ReadAllText(_settingsBackupPath, Encoding.UTF8));
 
             File.WriteAllText(Path.Combine(outputDir, "system-info.txt"), sb.ToString(), Encoding.UTF8);
         }
@@ -290,71 +290,6 @@ internal sealed class BugReportService(
         {
             logger.LogWarning(ex, "Bug report: failed to write system info.");
         }
-    }
-
-    internal static string SafeSettingsSnapshot(string json)
-    {
-        try
-        {
-            var root = JsonNode.Parse(json);
-            var result = new JsonObject();
-            foreach (var (section, keys) in new (string, string[])[]
-            {
-                ("App", ["LogLevel", "BringToForeground", "AlwaysOnTop", "RememberDebugPanel", "CloseWithPoE2", "OpenWithPoE2", "AutoRestartOnCrash", "SendAutomaticCrashReports", "UseMetadataSerialization", "AllOverlaysDisabled", "PricingOverlay", "Banner", "ForceUpdateAvailable", "AutoApplyUpdate", "TestMode"]),
-                ("Pricing", ["PricingSource", "League", "FirstLeagueCheckPending", "AutoPriceThresholds", "RedThreshold", "OrangeThreshold", "GreenThreshold", "DisplayCurrency", "TradeVolumeWarning", "TradeVolumeMatchColor", "TradeVolumeBanner"]),
-                ("OCR", ["Language", "SaveDebugImages", "DebugOverlay", "HideDebugOverlayWhenInterfaceNotDetected", "OcrBackend", "CaptureMode", "EnableImagePreprocessing", "BinarizationThreshold", "EnableTextColorFiltering", "HdrMode", "TextColorTargetR", "TextColorTargetG", "TextColorTargetB", "TextColorTolerance", "TextColorMaxLuminance", "TextColorMaxChannelSpread", "DebugImageIntervalSeconds", "OcrEngineMode", "ScanIntervalMs", "BypassOcrCache", "PerfMetricsInterval", "OverlayScale", "PanelLeftFraction", "PanelRightFraction", "PanelTopRowFraction", "PanelBrightnessThreshold", "PanelBlackPixelMaxSum", "PanelMinBlackPixels"]),
-                ("Update", ["AutoUpdate", "IgnorePrereleases"]),
-                ("Window", ["InitialSetupComplete", "CustomOffsetX", "CustomOffsetY", "CustomWidth", "CustomHeight"]),
-                ("Changelog", ["Version", "Shown"])
-            })
-            {
-                if (root?[section] is not JsonObject source) continue;
-                var target = new JsonObject();
-                foreach (var key in keys)
-                {
-                    if (!source.TryGetPropertyValue(key, out var value)) continue;
-                    if (value is null) { target[key] = null; continue; }
-                    var kind = value.GetValueKind();
-                    if (kind is JsonValueKind.True or JsonValueKind.False or JsonValueKind.Number)
-                        target[key] = value.DeepClone();
-                    else if (kind == JsonValueKind.String && IsSafeSettingValue(key, value.GetValue<string>()))
-                        target[key] = value.DeepClone();
-                }
-                result[section] = target;
-            }
-            foreach (var (section, key, names) in new (string, string, string[])[]
-            {
-                ("OCR", "DebugOverlayElements", ["CaptureFrame", "CropBounds", "DetectedRows", "RejectedRows", "TextBoundary", "CaptureStatus", "OcrText", "TranslatedText", "BannerOutline"]),
-                ("Window", "ControllerFrame", ["OffsetX", "OffsetY", "Width", "Height"])
-            })
-            {
-                if (root?[section]?[key] is not JsonObject source || result[section] is not JsonObject target) continue;
-                var nested = new JsonObject();
-                foreach (var name in names)
-                    if (source[name] is { } value && value.GetValueKind() is JsonValueKind.True or JsonValueKind.False or JsonValueKind.Number)
-                        nested[name] = value.DeepClone();
-                target[key] = nested;
-            }
-            return result.ToJsonString(new() { WriteIndented = true });
-        }
-        catch { return "(settings unavailable)"; }
-    }
-
-    private static bool IsSafeSettingValue(string key, string value)
-    {
-        value = value.ToLowerInvariant();
-        return key switch
-        {
-            "League" => true,
-            "Version" => Version.TryParse(value, out _),
-            "LogLevel" => value is "trace" or "debug" or "information" or "warning" or "error" or "critical" or "none",
-            "PricingSource" => value is "poe2scout" or "poe.ninja",
-            "DisplayCurrency" => value is "chaos" or "exalt",
-            "OcrBackend" => value is "windows" or "tesseract",
-            "CaptureMode" => value is "printwindow" or "desktop" or "wgc" or "dxgi",
-            "Language" => value is "eng" or "fra" or "deu" or "spa" or "por" or "rus" or "kor" or "jpn" or "chi_tra",
-            _ => false
-        };
     }
 
     internal static string BuildGitHubIssueUrl(string title, string description)

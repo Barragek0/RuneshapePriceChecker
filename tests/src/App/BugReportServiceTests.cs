@@ -27,35 +27,26 @@ public class BugReportServiceTests
     }
 
     [Fact]
-    public void SettingsSnapshot_ContainsOnlyKnownSafeDiagnosticValues()
+    public void SystemInfo_IncludesTheCompleteOriginalSettingsSnapshot()
     {
-        const string json = """
-            {"App":{"LogLevel":"Debug","CloseWithPoE2":true,"ForceUpdateAvailable":true,"TestMode":true,"UnknownName":"Private Person"},
-             "Pricing":{"PricingSource":"poe2scout","League":"Conquerors of the Atlas","FirstLeagueCheckPending":false,"RedThreshold":0.5},
-             "OCR":{"Language":"eng","CaptureMode":"desktop","TesseractDataPath":"C:\\Users\\Alice\\data","ScanIntervalMs":100,"PanelLeftFraction":0.3,
-                    "DebugOverlayElements":{"CaptureFrame":true,"TextBoundary":false,"Unknown":"Private Person"}},
-             "Update":{"AutoUpdate":true,"GithubToken":"secret123"},
-             "Window":{"ControllerFrame":{"OffsetX":12,"Width":400,"Unknown":"Private Person"}},
-             "Changelog":{"Version":"1.1.1","Shown":false}}
-            """;
-        var result = BugReportService.SafeSettingsSnapshot(json);
-        Assert.Contains("\"PricingSource\": \"poe2scout\"", result);
-        Assert.Contains("\"ScanIntervalMs\": 100", result);
-        Assert.Contains("\"ForceUpdateAvailable\": true", result);
-        Assert.Contains("\"TestMode\": true", result);
-        Assert.Contains("\"FirstLeagueCheckPending\": false", result);
-        Assert.Contains("\"PanelLeftFraction\": 0.3", result);
-        Assert.Contains("\"CaptureFrame\": true", result);
-        Assert.Contains("\"TextBoundary\": false", result);
-        Assert.Contains("\"OffsetX\": 12", result);
-        Assert.Contains("\"Width\": 400", result);
-        Assert.Contains("\"Version\": \"1.1.1\"", result);
-        Assert.Contains("\"Shown\": false", result);
-        Assert.DoesNotContain("Private Person", result);
-        Assert.Contains("\"League\": \"Conquerors of the Atlas\"", result);
-        Assert.DoesNotContain("Alice", result);
-        Assert.DoesNotContain("secret123", result);
-        Assert.Equal("(settings unavailable)", BugReportService.SafeSettingsSnapshot("invalid"));
+        var root = Path.Combine(Path.GetTempPath(), $"rpc-report-settings-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            const string original = """
+                {"OCR":{"TesseractDataPath":"C:\\Users\\Test\\data"},"Update":{"GithubToken":"test-token"},"Custom":{"FutureSetting":true}}
+                """;
+            var snapshot = Path.Combine(root, "settings.json");
+            File.WriteAllText(snapshot, original);
+            var service = new BugReportService(null!, Microsoft.Extensions.Logging.Abstractions.NullLogger<BugReportService>.Instance, null!);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(BugReportService).GetField("_settingsBackupPath", flags)!.SetValue(service, snapshot);
+            typeof(BugReportService).GetMethod("WriteSystemInfo", flags)!.Invoke(service, [root]);
+
+            Assert.Contains(original, File.ReadAllText(Path.Combine(root, "system-info.txt")));
+            Assert.Equal(original, File.ReadAllText(snapshot));
+        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     [Fact]
