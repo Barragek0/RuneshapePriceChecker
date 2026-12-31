@@ -101,33 +101,17 @@ internal sealed class UpdateChecker(
 
     private void RunPowerShellUpdate(string zipPath, string stagingDir, string installDir)
     {
-        var escapedZip = zipPath.Replace("'", "''");
-        var escapedInstall = installDir.Replace("'", "''");
-        var escapedStage = stagingDir.Replace("'", "''");
         var scriptPath = Path.Combine(Path.GetTempPath(), $"runeshape-update-{Guid.NewGuid():N}.ps1");
-        var script = $@"
-        $ErrorActionPreference = 'Stop'
-        Start-Sleep -Seconds 2
-        try {{
-            Expand-Archive -Path '{escapedZip}' -DestinationPath '{escapedStage}' -Force
-            Remove-Item '{escapedZip}' -Force -ErrorAction SilentlyContinue
-            Get-ChildItem '{escapedStage}' -Recurse -File | ForEach-Object {{
-                $relative = $_.FullName.Substring('{escapedStage}'.Length + 1)
-                $target = Join-Path '{escapedInstall}' $relative
-                $targetDir = Split-Path $target -Parent
-                if (-not (Test-Path $targetDir)) {{ New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }}
-                Copy-Item $_.FullName $target -Force
-            }}
-            Remove-Item '{escapedStage}' -Recurse -Force
-            Remove-Item (Join-Path '{escapedInstall}' '{UpdateMarkerName}') -Force -ErrorAction SilentlyContinue
-            Start-Process (Join-Path '{escapedInstall}' 'RuneshapePriceChecker.exe')
-        }} catch {{
-            Write-Error $_.Exception.Message
-        }} finally {{
-            Remove-Item '{scriptPath.Replace("'", "''")}' -Force -ErrorAction SilentlyContinue
-        }}
-        ";
-        File.WriteAllText(scriptPath, script);
+        var logDir = Path.Combine(installDir, "logs");
+        var logPath = Path.Combine(logDir, $"{DateTime.Now:yyyyMMdd-HHmmss.fff}-{Guid.NewGuid():N}-update.txt");
+        try
+        {
+            Directory.CreateDirectory(logDir);
+            File.AppendAllText(logPath, $"{DateTime.Now:HH:mm:ss.fff} Preparing PowerShell update.\n");
+        }
+        catch { /* Diagnostics must not prevent the update. */ }
+
+        File.WriteAllText(scriptPath, CreateUpdateScript(zipPath, stagingDir, installDir, scriptPath, logPath, Environment.ProcessId));
         try
         {
             _ = Process.Start(new ProcessStartInfo
@@ -147,6 +131,72 @@ internal sealed class UpdateChecker(
             throw;
         }
         logger.LogInformation("PowerShell update script launched.");
+    }
+
+    internal static string CreateUpdateScript(string zipPath, string stagingDir, string installDir, string scriptPath, string logPath, int appProcessId)
+    {
+        var escapedZip = zipPath.Replace("'", "''");
+        var escapedInstall = installDir.Replace("'", "''");
+        var escapedStage = stagingDir.Replace("'", "''");
+        return $@"
+        $ErrorActionPreference = 'Stop'
+        function Write-UpdateLog([string]$message) {{
+            try {{ [System.IO.File]::AppendAllText('{logPath.Replace("'", "''")}', ('{{0:HH:mm:ss.fff}} {{1}}' -f (Get-Date), $message) + [Environment]::NewLine) }} catch {{ }}
+        }}
+        $stage = 'startup'
+        try {{
+            Write-UpdateLog ('PowerShell started. Version={{0}}; process id={{1}}; app process id={{2}}; OS={{3}}; 64-bit process={{4}}.' -f $PSVersionTable.PSVersion, $PID, {appProcessId}, [Environment]::OSVersion.VersionString, [Environment]::Is64BitProcess)
+            Write-UpdateLog ('Archive: {{0}}; staging: {{1}}; install: {{2}}.' -f '{escapedZip}', '{escapedStage}', '{escapedInstall}')
+            Start-Sleep -Seconds 2
+            Write-UpdateLog ('App process still running after wait: {{0}}.' -f [bool](Get-Process -Id {appProcessId} -ErrorAction SilentlyContinue))
+            $stage = 'extract archive'
+            Write-UpdateLog 'Extracting update archive.'
+            Expand-Archive -Path '{escapedZip}' -DestinationPath '{escapedStage}' -Force
+            Write-UpdateLog 'Archive extracted.'
+            Remove-Item '{escapedZip}' -Force -ErrorAction SilentlyContinue
+            $stage = 'enumerate files'
+            $files = @(Get-ChildItem '{escapedStage}' -Recurse -File)
+            Write-UpdateLog ('Files to copy: {{0}}.' -f $files.Count)
+            $stage = 'copy files'
+            $index = 0
+            $files | ForEach-Object {{
+                $index++
+                $relative = $_.FullName.Substring('{escapedStage}'.Length + 1)
+                $fileKind = if ($relative -eq 'RuneshapePriceChecker.exe') {{ 'application executable' }} else {{ 'other file' }}
+                Write-UpdateLog ('Copying file {{0}} of {{1}} ({{2}}): {{3}}.' -f $index, $files.Count, $fileKind, $relative)
+                $target = Join-Path '{escapedInstall}' $relative
+                $targetDir = Split-Path $target -Parent
+                if (-not (Test-Path $targetDir)) {{ New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }}
+                Copy-Item $_.FullName $target -Force
+                Write-UpdateLog ('Copied file {{0}} of {{1}}.' -f $index, $files.Count)
+            }}
+            $stage = 'remove staging directory'
+            Write-UpdateLog 'Removing staging directory.'
+            Remove-Item '{escapedStage}' -Recurse -Force
+            $stage = 'remove update marker'
+            Remove-Item (Join-Path '{escapedInstall}' '{UpdateMarkerName}') -Force -ErrorAction SilentlyContinue
+            Write-UpdateLog ('Update marker still exists: {{0}}.' -f (Test-Path (Join-Path '{escapedInstall}' '{UpdateMarkerName}')))
+            $stage = 'restart application'
+            Write-UpdateLog 'Starting updated application.'
+            $restarted = Start-Process (Join-Path '{escapedInstall}' 'RuneshapePriceChecker.exe') -PassThru
+            Write-UpdateLog ('Restart requested. Process id={{0}}.' -f $restarted.Id)
+        }} catch {{
+            $errorType = $_.Exception.GetType().FullName
+            $errorCode = $_.Exception.HResult
+            $line = $_.InvocationInfo.ScriptLineNumber
+            Write-UpdateLog ('Update failed at {{0}}. Exception={{1}}; HResult={{2}}; script line={{3}}.' -f $stage, $errorType, $errorCode, $line)
+            Write-UpdateLog ('Error details: {{0}}' -f ($_ | Format-List * -Force | Out-String))
+            Write-UpdateLog ('Exception and .NET stack trace: {{0}}' -f $_.Exception.ToString())
+            Write-UpdateLog ('PowerShell stack trace: {{0}}' -f $_.ScriptStackTrace)
+            $inner = $_.Exception.InnerException
+            while ($null -ne $inner) {{
+                Write-UpdateLog ('Inner exception={{0}}; HResult={{1}}.' -f $inner.GetType().FullName, $inner.HResult)
+                $inner = $inner.InnerException
+            }}
+        }} finally {{
+            Remove-Item '{scriptPath.Replace("'", "''")}' -Force -ErrorAction SilentlyContinue
+        }}
+        ";
     }
 
     private async Task CheckForUpdatesAsync()

@@ -63,8 +63,7 @@ public sealed class PricingSourceRouter(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            logger?.LogError(ex, "FetchPricesAsync failed for {Source} (league={League}): {Context}",
-                name, league, ErrorContext.FromException(ex));
+            logger?.LogError(ex, "FetchPricesAsync failed for {Source} (league={League}): {Context}", name, league, ErrorContext.FromException(ex));
             return null;
         }
     }

@@ -120,6 +120,20 @@ public class FileLogProviderTests : IDisposable
     }
 
     [Fact]
+    public void Logger_WritesExceptionMessagesAndStackTrace()
+    {
+        using var provider = new FileLogProvider();
+        var logger = provider.CreateLogger("Privacy");
+        try { throw new IOException(@"Failed at C:\Users\Private Person\settings.json with token=private-token-123"); }
+        catch (IOException error) { logger.LogError(error, "Could not read settings file"); }
+        var text = File.ReadAllText(provider.CurrentLogPath);
+        Assert.Contains(@"C:\Users\Private Person\settings.json", text);
+        Assert.Contains("IOException", text);
+        Assert.Contains("Could not read settings file", text);
+        Assert.Contains(nameof(Logger_WritesExceptionMessagesAndStackTrace), text);
+    }
+
+    [Fact]
     public void BugReport_IncludesPreviousSegmentOfLatestLog()
     {
         var root = Path.Combine(Path.GetTempPath(), $"rpc-log-report-{Guid.NewGuid():N}");
@@ -133,7 +147,7 @@ public class FileLogProviderTests : IDisposable
             File.WriteAllText(log, "current");
             File.WriteAllText(log + ".previous", "previous");
 
-            Assert.Equal(2, BugReportService.CopyLatestLogFiles(logs, output));
+            Assert.Equal(2, BugReportService.CopyRecentDiagnosticFiles(logs, output));
             Assert.Equal("current", File.ReadAllText(Path.Combine(output, "session-log.txt")));
             Assert.Equal("previous", File.ReadAllText(Path.Combine(output, "session-log.txt.previous")));
         }

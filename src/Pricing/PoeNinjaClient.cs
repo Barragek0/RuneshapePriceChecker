@@ -31,7 +31,7 @@ public sealed class PoeNinjaClient(HttpClient httpClient, IOptionsMonitor<Pricin
 
     public async Task<PricingSnapshot> FetchPricesAsync(string league, CancellationToken cancellationToken)
     {
-        var pricingOptions = _options.CurrentValue;
+        logger.LogDebug("PoeNinja: fetching prices (source={Source}, league={League}).", _options.CurrentValue.PricingSource, league);
         var exactPrices = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
         var uniqueCategoryRanges = new Dictionary<string, (decimal MinChaos, decimal MaxChaos)>(StringComparer.OrdinalIgnoreCase);
         decimal currencyMinChaos = 0m;
@@ -129,7 +129,7 @@ public sealed class PoeNinjaClient(HttpClient httpClient, IOptionsMonitor<Pricin
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (HttpRequestException ex)
                 {
-                    logger.LogWarning("PoeNinja: HTTP {Status} fetching {Type} (league={League}), attempt {Attempt}/3", (int?)ex.StatusCode, type, pricingOptions.League, attempt + 1);
+                    logger.LogWarning("PoeNinja: HTTP {Status} fetching {Type} (league={League}), attempt {Attempt}/3", (int?)ex.StatusCode, type, league, attempt + 1);
                     if (attempt == 2) return FailedSnapshot();
                 }
                 catch (Exception ex)

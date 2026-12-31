@@ -1289,9 +1289,7 @@
                                                Margin="0,0,0,20">
                                         <Run Text="🔒 "/>
                                         <Run Text="The ZIP contains app logs, crash reports, system information, settings, and debug images. Review it before attaching it to a public issue. "/>
-                                        <Run FontWeight="Bold"
-                                             Text="Note:"/>
-                                        <Run Text=" Your Windows profile username may appear in some debug log entries where it's needed to identify which user profile is being used."/>
+                                        <Run Text="Logs may contain file paths and Windows usernames."/>
                                     </TextBlock>
                                     <Button Content="Open ZIP folder"
                                             Width="160"

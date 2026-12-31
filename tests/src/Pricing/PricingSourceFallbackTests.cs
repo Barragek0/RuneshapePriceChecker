@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using RuneshapePriceChecker.Configuration;
 using RuneshapePriceChecker.Pricing;
@@ -10,6 +11,21 @@ namespace RuneshapePriceChecker.Tests.Pricing;
 
 public sealed class PricingSourceFallbackTests
 {
+    [Fact]
+    public async Task PricingFailureLogsTheRequestedLeague()
+    {
+        using var handler = new SourceHandler { ScoutFails = true };
+        using var services = CreateServices(handler, "poe2scout");
+        var logger = new CapturingLogger();
+        var router = new PricingSourceRouter(services,
+            services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<PricingCacheOptions>>(), logger);
+
+        await router.FetchPricesAsync("Requested League", CancellationToken.None);
+
+        Assert.Contains(logger.Messages, message => message.Contains("trying poe.ninja for league Requested League", StringComparison.Ordinal));
+        Assert.Contains(logger.Messages, message => message.Contains("completed for poe.ninja (league=Requested League)", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("poe2scout", true, false, 22)]
     [InlineData("poe.ninja", false, true, 11)]
@@ -129,6 +145,15 @@ public sealed class PricingSourceFallbackTests
         services.AddSingleton<PricingSourceRouter>();
         services.AddSingleton(provider => new InMemoryPricingCache(provider.GetRequiredService<PricingSourceRouter>(), pricingOptions, NullLogger<InMemoryPricingCache>.Instance));
         return services.BuildServiceProvider();
+    }
+
+    private sealed class CapturingLogger : ILogger<PricingSourceRouter>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
     }
 
     private sealed class SourceHandler : HttpMessageHandler

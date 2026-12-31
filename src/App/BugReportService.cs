@@ -198,27 +198,7 @@ internal sealed class BugReportService(
 
         if (!Directory.Exists(logsDir)) logsDir = Directory.CreateDirectory(logsDir).FullName;
 
-        count += CopyLatestLogFiles(logsDir, outputDir);
-
-        // Most recent crash file
-        var latestCrash = Directory.GetFiles(logsDir, "*-crash.txt", SearchOption.TopDirectoryOnly)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .Take(1)
-            .FirstOrDefault();
-        if (latestCrash is not null)
-        {
-            try { File.Copy(latestCrash, Path.Combine(outputDir, Path.GetFileName(latestCrash))); count++; } catch { /* best effort */ }
-        }
-
-        // Most recent caught-exception file
-        var latestCaught = Directory.GetFiles(logsDir, "*-caught.txt", SearchOption.TopDirectoryOnly)
-            .OrderByDescending(File.GetLastWriteTimeUtc)
-            .Take(1)
-            .FirstOrDefault();
-        if (latestCaught is not null)
-        {
-            try { File.Copy(latestCaught, Path.Combine(outputDir, Path.GetFileName(latestCaught))); count++; } catch { /* best effort */ }
-        }
+        count += CopyRecentDiagnosticFiles(logsDir, outputDir);
 
         // Debug images — only from the actively used OCR backend.
         // Config always stores "windows" or "tesseract" (no "auto" in the UI).
@@ -244,16 +224,38 @@ internal sealed class BugReportService(
         return count;
     }
 
-    internal static int CopyLatestLogFiles(string logsDir, string outputDir)
+    internal static int CopyRecentDiagnosticFiles(string logsDir, string outputDir)
     {
-        var latestLog = Directory.GetFiles(logsDir, "*-log.txt", SearchOption.TopDirectoryOnly)
-            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-        if (latestLog is null) return 0;
         var count = 0;
-        foreach (var path in new[] { latestLog, latestLog + ".previous" })
+        foreach (var pattern in new[] { "*-log.txt", "*-crash.txt", "*-caught.txt", "*-update.txt" })
         {
-            if (!File.Exists(path)) continue;
-            try { File.Copy(path, Path.Combine(outputDir, Path.GetFileName(path))); count++; } catch { }
+            var files = Directory.GetFiles(logsDir, pattern, SearchOption.TopDirectoryOnly)
+                .Where(path => !Path.GetFileName(path).Equals("managed-crash.txt", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .Take(3);
+            foreach (var path in files)
+            {
+                string[] segments = pattern == "*-log.txt" ? [path, path + ".previous"] : [path];
+                foreach (var file in segments)
+                {
+                    if (!File.Exists(file)) continue;
+                    try { File.Copy(file, Path.Combine(outputDir, Path.GetFileName(file))); count++; } catch { /* best effort */ }
+                }
+            }
+        }
+
+        var managedCrashes = Directory.GetDirectories(logsDir, "session-*", SearchOption.TopDirectoryOnly)
+            .Select(dir => Path.Combine(dir, "managed-crash.txt"))
+            .Append(Path.Combine(logsDir, "managed-crash.txt"))
+            .Where(File.Exists)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .Take(3);
+        foreach (var path in managedCrashes)
+        {
+            var dir = Path.GetDirectoryName(path)!;
+            var name = string.Equals(dir, logsDir, StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileName(path) : $"{Path.GetFileName(dir)}-managed-crash.txt";
+            try { File.Copy(path, Path.Combine(outputDir, name)); count++; } catch { /* best effort */ }
         }
         return count;
     }
@@ -274,14 +276,13 @@ internal sealed class BugReportService(
             sb.AppendLine(CultureInfo.InvariantCulture, $"CLR Version: {Environment.Version}");
             sb.AppendLine(CultureInfo.InvariantCulture, $"Current Directory: {Environment.CurrentDirectory}");
             sb.AppendLine(CultureInfo.InvariantCulture, $"Base Directory: {AppContext.BaseDirectory}");
-            sb.AppendLine(CultureInfo.InvariantCulture, $"Command Line: {Environment.CommandLine}");
             sb.AppendLine();
             sb.AppendLine("=== Installed .NET Runtimes ===");
             sb.AppendLine(GetDotnetInfo());
             sb.AppendLine();
             sb.AppendLine("=== Settings Snapshot ===");
             if (_settingsBackupPath is not null && File.Exists(_settingsBackupPath))
-                sb.AppendLine(File.ReadAllText(_settingsBackupPath, Encoding.UTF8));
+                sb.AppendLine(SafeSettingsSnapshot(File.ReadAllText(_settingsBackupPath, Encoding.UTF8)));
 
             File.WriteAllText(Path.Combine(outputDir, "system-info.txt"), sb.ToString(), Encoding.UTF8);
         }
@@ -289,6 +290,71 @@ internal sealed class BugReportService(
         {
             logger.LogWarning(ex, "Bug report: failed to write system info.");
         }
+    }
+
+    internal static string SafeSettingsSnapshot(string json)
+    {
+        try
+        {
+            var root = JsonNode.Parse(json);
+            var result = new JsonObject();
+            foreach (var (section, keys) in new (string, string[])[]
+            {
+                ("App", ["LogLevel", "BringToForeground", "AlwaysOnTop", "RememberDebugPanel", "CloseWithPoE2", "OpenWithPoE2", "AutoRestartOnCrash", "SendAutomaticCrashReports", "UseMetadataSerialization", "AllOverlaysDisabled", "PricingOverlay", "Banner", "ForceUpdateAvailable", "AutoApplyUpdate", "TestMode"]),
+                ("Pricing", ["PricingSource", "League", "FirstLeagueCheckPending", "AutoPriceThresholds", "RedThreshold", "OrangeThreshold", "GreenThreshold", "DisplayCurrency", "TradeVolumeWarning", "TradeVolumeMatchColor", "TradeVolumeBanner"]),
+                ("OCR", ["Language", "SaveDebugImages", "DebugOverlay", "HideDebugOverlayWhenInterfaceNotDetected", "OcrBackend", "CaptureMode", "EnableImagePreprocessing", "BinarizationThreshold", "EnableTextColorFiltering", "HdrMode", "TextColorTargetR", "TextColorTargetG", "TextColorTargetB", "TextColorTolerance", "TextColorMaxLuminance", "TextColorMaxChannelSpread", "DebugImageIntervalSeconds", "OcrEngineMode", "ScanIntervalMs", "BypassOcrCache", "PerfMetricsInterval", "OverlayScale", "PanelLeftFraction", "PanelRightFraction", "PanelTopRowFraction", "PanelBrightnessThreshold", "PanelBlackPixelMaxSum", "PanelMinBlackPixels"]),
+                ("Update", ["AutoUpdate", "IgnorePrereleases"]),
+                ("Window", ["InitialSetupComplete", "CustomOffsetX", "CustomOffsetY", "CustomWidth", "CustomHeight"]),
+                ("Changelog", ["Version", "Shown"])
+            })
+            {
+                if (root?[section] is not JsonObject source) continue;
+                var target = new JsonObject();
+                foreach (var key in keys)
+                {
+                    if (!source.TryGetPropertyValue(key, out var value)) continue;
+                    if (value is null) { target[key] = null; continue; }
+                    var kind = value.GetValueKind();
+                    if (kind is JsonValueKind.True or JsonValueKind.False or JsonValueKind.Number)
+                        target[key] = value.DeepClone();
+                    else if (kind == JsonValueKind.String && IsSafeSettingValue(key, value.GetValue<string>()))
+                        target[key] = value.DeepClone();
+                }
+                result[section] = target;
+            }
+            foreach (var (section, key, names) in new (string, string, string[])[]
+            {
+                ("OCR", "DebugOverlayElements", ["CaptureFrame", "CropBounds", "DetectedRows", "RejectedRows", "TextBoundary", "CaptureStatus", "OcrText", "TranslatedText", "BannerOutline"]),
+                ("Window", "ControllerFrame", ["OffsetX", "OffsetY", "Width", "Height"])
+            })
+            {
+                if (root?[section]?[key] is not JsonObject source || result[section] is not JsonObject target) continue;
+                var nested = new JsonObject();
+                foreach (var name in names)
+                    if (source[name] is { } value && value.GetValueKind() is JsonValueKind.True or JsonValueKind.False or JsonValueKind.Number)
+                        nested[name] = value.DeepClone();
+                target[key] = nested;
+            }
+            return result.ToJsonString(new() { WriteIndented = true });
+        }
+        catch { return "(settings unavailable)"; }
+    }
+
+    private static bool IsSafeSettingValue(string key, string value)
+    {
+        value = value.ToLowerInvariant();
+        return key switch
+        {
+            "League" => true,
+            "Version" => Version.TryParse(value, out _),
+            "LogLevel" => value is "trace" or "debug" or "information" or "warning" or "error" or "critical" or "none",
+            "PricingSource" => value is "poe2scout" or "poe.ninja",
+            "DisplayCurrency" => value is "chaos" or "exalt",
+            "OcrBackend" => value is "windows" or "tesseract",
+            "CaptureMode" => value is "printwindow" or "desktop" or "wgc" or "dxgi",
+            "Language" => value is "eng" or "fra" or "deu" or "spa" or "por" or "rus" or "kor" or "jpn" or "chi_tra",
+            _ => false
+        };
     }
 
     internal static string BuildGitHubIssueUrl(string title, string description)
@@ -392,7 +458,11 @@ internal sealed class BugReportService(
             _ = proc.Start();
             var output = proc.StandardOutput.ReadToEnd();
             proc.WaitForExit(3000);
-            return string.IsNullOrWhiteSpace(output) ? "(not available)" : output;
+            var runtimes = output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.IndexOf(" [", StringComparison.Ordinal) is var end && end > 0 ? line[..end].Trim() : null)
+                .Where(line => line is not null);
+            var result = string.Join(Environment.NewLine, runtimes);
+            return result.Length == 0 ? "(not available)" : result;
         }
         catch
         {
